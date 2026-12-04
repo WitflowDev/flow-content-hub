@@ -29,7 +29,7 @@ export async function GET(request: Request, context: RouteContext) {
 
   try {
     const known = await libraryThumb(folder.id, fileId)
-    if (known.status === 'hidden') return new Response('Not found', { status: 404 })
+    if (known.status !== 'visible' && !known.adminPreview) return new Response('Not found', { status: 404 })
 
     if (known.status === 'visible') {
       const warmed = await servePrefix(folder.id, fileId, known.version, range, warm)
@@ -42,7 +42,7 @@ export async function GET(request: Request, context: RouteContext) {
       'Content-Type': file.mimeType,
       'Content-Disposition': contentDisposition(file.name, true),
       'Accept-Ranges': 'bytes',
-      'Cache-Control': 'private, max-age=86400',
+      'Cache-Control': 'private, no-store',
     })
     if (file.contentLength) headers.set('Content-Length', file.contentLength)
     if (file.contentRange) headers.set('Content-Range', file.contentRange)

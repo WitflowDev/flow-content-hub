@@ -21,14 +21,15 @@ type RouteContext = {
 export async function GET(request: Request, context: RouteContext) {
   const { fileId } = await context.params
   const folder = await driveFolderForCurrentUser()
-  if (!folder) return placeholder()
+  if (!folder) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'private, no-store' } })
 
   const known = await libraryThumb(folder.id, fileId)
+  if (known.status === 'hidden') return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'private, no-store' } })
   if (!known.listed) return placeholder()
 
   const etag = `W/"thumb-${fileId}-${known.version}"`
   if (matchesEtag(request.headers.get('if-none-match'), etag)) {
-    return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800' } })
+    return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } })
   }
 
   const stored = await readStoredThumb(folder.id, fileId)
@@ -70,7 +71,7 @@ function imageHeaders(mimeType: string, etag: string): HeadersInit {
   return {
     'Content-Type': mimeType,
     ETag: etag,
-    'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800',
+    'Cache-Control': 'private, no-cache',
   }
 }
 

@@ -1,5 +1,6 @@
 import 'server-only'
 import { randomBytes } from 'node:crypto'
+import { cache } from 'react'
 import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { isDriveFileId } from '@/lib/drive/ids'
 import { adminDb } from '@/lib/firebase/admin'
@@ -12,11 +13,6 @@ export type ShareRecord = {
   ownerId: string
   expiresAtMs: number | null
 }
-
-const SHARE_CACHE_TTL_MS = 30_000
-const MAX_SHARE_CACHE = 200
-const shareCache = new Map<string, { value: ShareRecord | null; expiresAt: number }>()
-const shareInflight = new Map<string, Promise<ShareRecord | null>>()
 
 export async function ensureCollectionShare(folderId: string, days: number): Promise<string> {
   if (!isDriveFileId(folderId)) throw new Error('That collection is not available.')
@@ -38,44 +34,10 @@ export async function ensureCollectionShare(folderId: string, days: number): Pro
     tx.set(collection, { shareToken: created, driveFolderId: folderId }, { merge: true })
     return created
   })
-  shareCache.delete(token)
   return token
 }
 
-export async function readShare(token: string): Promise<ShareRecord | null> {
-  if (!isShareToken(token)) return null
-  const now = Date.now()
-  const hit = shareCache.get(token)
-  if (hit && hit.expiresAt > now) {
-    if (!hit.value) return null
-    if (hit.value.expiresAtMs !== null && hit.value.expiresAtMs <= now) {
-      shareCache.delete(token)
-      return null
-    }
-    return hit.value
-  }
-  if (hit) shareCache.delete(token)
-
-  const pending = shareInflight.get(token)
-  if (pending) return pending
-
-  const next = fetchShare(token)
-    .then((record) => {
-      if (shareCache.size >= MAX_SHARE_CACHE) {
-        const oldest = shareCache.keys().next().value
-        if (oldest !== undefined) shareCache.delete(oldest)
-      }
-      shareCache.set(token, { value: record, expiresAt: Date.now() + SHARE_CACHE_TTL_MS })
-      return record
-    })
-    .finally(() => {
-      shareInflight.delete(token)
-    })
-  shareInflight.set(token, next)
-  return next
-}
-
-async function fetchShare(token: string): Promise<ShareRecord | null> {
+const fetchShare = cache(async function fetchShare(token: string): Promise<ShareRecord | null> {
   const saved = await adminDb().collection('shares').doc(token).get()
   const shareFolderId = saved.get('folderId')
   if (!saved.exists || typeof shareFolderId !== 'string' || !isDriveFileId(shareFolderId)) return null
@@ -96,6 +58,11 @@ async function fetchShare(token: string): Promise<ShareRecord | null> {
     ownerId: typeof profileId === 'string' ? profileId : '',
     expiresAtMs,
   }
+})
+
+export async function readShare(token: string): Promise<ShareRecord | null> {
+  if (!isShareToken(token)) return null
+  return fetchShare(token)
 }
 
 function expiryMillis(value: unknown): number | null {

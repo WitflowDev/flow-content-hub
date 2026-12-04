@@ -52,11 +52,8 @@ export async function POST(request: Request) {
     return new Response(`Select up to ${MAX_ZIP_FILES} files at a time.`, { status: 400 })
   }
 
-  const visible = await filterVisibleFileIds(folder.id, fileIds)
-  if (visible !== null) {
-    fileIds = visible
-    if (fileIds.length === 0) return new Response('Not found', { status: 404 })
-  }
+  fileIds = await filterVisibleFileIds(folder.id, fileIds)
+  if (fileIds.length === 0) return new Response('Not found', { status: 404 })
 
   const entries = await prepareClientZipEntries(folder.id, fileIds)
   if (entries.length === 0) return new Response('Not found', { status: 404 })

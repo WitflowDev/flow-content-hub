@@ -2,8 +2,11 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { NextResponse } from 'next/server'
+import { filterVisibleFileIds, readVisibleLibraryItem } from '@/lib/drive/library'
+import { driveFolderForCurrentUser } from '@/lib/drive/resolve'
 import { getSessionUser } from '@/lib/firebase/session'
 import { readJob } from '@/lib/jobs/queue'
+import { embargoActive } from '@/lib/press'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -24,6 +27,22 @@ export async function GET(_request: Request, context: RouteContext) {
   const job = await readJob(jobId)
   if (!job || job.uid !== user.uid || (job.kind !== 'collection-zip' && job.kind !== 'press-kit')) {
     return NextResponse.json({ message: 'That download is not available.' }, { status: 404 })
+  }
+  const folder = await driveFolderForCurrentUser()
+  if (!folder || folder.id !== job.folderId) {
+    return NextResponse.json({ message: 'That download is not available.' }, { status: 404 })
+  }
+  if (job.kind === 'press-kit') {
+    const fileId = job.fileIds[0] ?? ''
+    const item = fileId ? await readVisibleLibraryItem(folder.id, fileId) : null
+    if (!item?.captionApproved || !item.credit || embargoActive(item.embargoUntil ?? '')) {
+      return NextResponse.json({ message: 'That download is not available.' }, { status: 404 })
+    }
+  } else {
+    const visible = await filterVisibleFileIds(folder.id, job.fileIds)
+    if (visible.length === 0 || visible.length !== job.fileIds.length) {
+      return NextResponse.json({ message: 'That download is not available.' }, { status: 404 })
+    }
   }
   switch (job.status) {
     case 'queued':

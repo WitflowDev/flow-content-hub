@@ -23,7 +23,7 @@ export async function GET(_request: Request, context: RouteContext) {
   if (!folder) return new Response('Not found', { status: 404 })
 
   const known = await libraryThumb(folder.id, fileId)
-  if (known.status === 'hidden') return new Response('Not found', { status: 404 })
+  if (known.status !== 'visible' && !known.adminPreview) return new Response('Not found', { status: 404 })
 
   try {
     const file = await downloadClientFile(folder.id, fileId)

@@ -33,12 +33,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: 'Choose between 2 and 40 files.' }, { status: 400 })
   }
 
-  const visible = await filterVisibleFileIds(folder.id, fileIds)
-  if (visible !== null) {
-    if (visible.length < 2) {
-      return NextResponse.json({ message: 'Those files are not available to download.' }, { status: 404 })
-    }
-    fileIds = visible
+  fileIds = await filterVisibleFileIds(folder.id, fileIds)
+  if (fileIds.length < 2) {
+    return NextResponse.json({ message: 'Those files are not available to download.' }, { status: 404 })
   }
 
   const jobId = await enqueueJob({

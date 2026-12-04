@@ -31,9 +31,9 @@ export type LibrarySnapshot = {
 }
 
 export type ListedThumb =
-  | { status: 'unindexed'; listed: false }
-  | { status: 'hidden'; listed: false }
-  | { status: 'visible'; listed: true; link: string | null; version: string }
+  | { status: 'unindexed'; listed: false; adminPreview: boolean }
+  | { status: 'hidden'; listed: false; adminPreview: false }
+  | { status: 'visible'; listed: true; link: string | null; version: string; adminPreview: boolean }
 
 export async function loadDriveLibrary(
   userId: string,
@@ -93,21 +93,30 @@ export async function sharedCollectionThumbMeta(
   const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, false)
   const item = projected.itemByFileId.get(fileId)
   if (!item || item.collectionId !== collectionFolderId) return null
-  return projected.fileMeta.get(fileId) ?? null
+  const meta = projected.fileMeta.get(fileId)
+  if (!meta) return null
+  const { allowed } = await checkLiveVisibility([{ fileId, assetId: meta.assetId, collectionId: meta.collectionId }])
+  if (!allowed.has(fileId)) return null
+  return { link: meta.link, version: meta.version }
 }
 
 export async function libraryThumb(folderId: string, fileId: string): Promise<ListedThumb> {
   const includeDrafts = (await readPreviewTarget()) !== null
   const indexed = await readLibraryIndex(folderId)
-  if (!indexed) return { status: 'unindexed', listed: false }
+  if (!indexed) return { status: 'unindexed', listed: false, adminPreview: includeDrafts }
   const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
   const meta = projected.fileMeta.get(fileId)
-  if (!meta) return { status: 'hidden', listed: false }
+  if (!meta) return { status: 'hidden', listed: false, adminPreview: false }
+  if (!includeDrafts) {
+    const { allowed } = await checkLiveVisibility([{ fileId, assetId: meta.assetId, collectionId: meta.collectionId }])
+    if (!allowed.has(fileId)) return { status: 'hidden', listed: false, adminPreview: false }
+  }
   return {
     status: 'visible',
     listed: true,
     link: meta.link,
     version: meta.version,
+    adminPreview: includeDrafts,
   }
 }
 
@@ -116,15 +125,66 @@ export async function readVisibleLibraryItem(folderId: string, fileId: string): 
   const indexed = await readLibraryIndex(folderId)
   if (!indexed) return null
   const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
-  return projected.itemByFileId.get(fileId) ?? null
+  const item = projected.itemByFileId.get(fileId)
+  if (!item) return null
+  if (includeDrafts) return item
+  const meta = projected.fileMeta.get(fileId)
+  const assetId = meta?.assetId ?? item.driveFileId ?? fileId
+  const collectionId = meta?.collectionId ?? item.collectionId ?? ''
+  const { allowed, assets } = await checkLiveVisibility([{ fileId, assetId, collectionId }])
+  if (!allowed.has(fileId)) return null
+  const liveCopy = assets.get(assetId)
+  if (!liveCopy) return item
+  return {
+    ...item,
+    description: liveCopy.suggestedUse || item.description,
+    credit: liveCopy.press.credit,
+    license: liveCopy.press.license,
+    captionApproved: liveCopy.press.captionApproved,
+    embargoUntil: liveCopy.press.embargoUntil,
+  }
 }
 
-export async function filterVisibleFileIds(folderId: string, fileIds: readonly string[]): Promise<string[] | null> {
+export async function filterVisibleFileIds(folderId: string, fileIds: readonly string[]): Promise<string[]> {
   const includeDrafts = (await readPreviewTarget()) !== null
   const indexed = await readLibraryIndex(folderId)
-  if (!indexed) return null
+  if (!indexed) return includeDrafts ? [...fileIds] : []
   const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
-  return fileIds.filter((id) => projected.fileMeta.has(id))
+  const matched = fileIds.filter((id) => projected.fileMeta.has(id))
+  if (includeDrafts || matched.length === 0) return matched
+  const entries = matched.map((id) => {
+    const meta = projected.fileMeta.get(id)!
+    return { fileId: id, assetId: meta.assetId, collectionId: meta.collectionId }
+  })
+  const { allowed } = await checkLiveVisibility(entries)
+  return matched.filter((id) => allowed.has(id))
+}
+
+async function checkLiveVisibility(
+  entries: ReadonlyArray<{ fileId: string; assetId: string; collectionId: string }>,
+): Promise<{ allowed: Set<string>; assets: Map<string, AssetCopy> }> {
+  if (entries.length === 0) return { allowed: new Set(), assets: new Map() }
+  const collectionIds = [...new Set(entries.map((entry) => entry.collectionId).filter(Boolean))]
+  const assetIds = [...new Set(entries.map((entry) => entry.assetId).filter(Boolean))]
+  const [collections, assets] = await Promise.all([
+    readCollectionRecords(collectionIds),
+    readAssetCopy(assetIds),
+  ])
+  const allowed = new Set<string>()
+  for (const entry of entries) {
+    if (entry.collectionId && collections.get(entry.collectionId)?.published === false) continue
+    const press = assets.get(entry.assetId)?.press
+    if (press && embargoActive(press.embargoUntil)) continue
+    allowed.add(entry.fileId)
+  }
+  return { allowed, assets }
+}
+
+type FileMeta = {
+  link: string | null
+  version: string
+  assetId: string
+  collectionId: string
 }
 
 type ProjectedIndex = {
@@ -133,7 +193,7 @@ type ProjectedIndex = {
   collections: Collection[]
   fileIds: string[]
   itemByFileId: Map<string, MediaItem>
-  fileMeta: Map<string, { link: string | null; version: string }>
+  fileMeta: Map<string, FileMeta>
 }
 
 const projectionMemo = new WeakMap<LibrarySnapshot, { drafts?: ProjectedIndex; published?: ProjectedIndex }>()
@@ -147,31 +207,44 @@ function cachedProjection(snapshot: LibrarySnapshot, syncedAt: number, includeDr
   const projected = projectSnapshot(snapshot, includeDrafts)
   const itemByFileId = new Map<string, MediaItem>()
   const versionByFileId = new Map<string, string>()
+  const ownershipByFileId = new Map<string, { assetId: string; collectionId: string }>()
   const fallback = String(syncedAt)
 
   for (const item of projected.items) {
     const version = extractVersion(item.src, fallback)
+    const assetId = item.driveFileId ?? ''
+    const collectionId = item.collectionId ?? ''
     if (item.driveFileId) {
       itemByFileId.set(item.driveFileId, item)
       versionByFileId.set(item.driveFileId, version)
+      ownershipByFileId.set(item.driveFileId, { assetId, collectionId })
     }
     if (item.variants) {
       for (const variant of Object.values(item.variants)) {
-        if (variant?.fileId) versionByFileId.set(variant.fileId, version)
+        if (variant?.fileId) {
+          versionByFileId.set(variant.fileId, version)
+          ownershipByFileId.set(variant.fileId, { assetId: assetId || variant.fileId, collectionId })
+        }
       }
     }
     if (item.customVariants) {
       for (const variant of item.customVariants) {
-        if (variant.fileId) versionByFileId.set(variant.fileId, version)
+        if (variant.fileId) {
+          versionByFileId.set(variant.fileId, version)
+          ownershipByFileId.set(variant.fileId, { assetId: assetId || variant.fileId, collectionId })
+        }
       }
     }
   }
 
-  const fileMeta = new Map<string, { link: string | null; version: string }>()
+  const fileMeta = new Map<string, FileMeta>()
   for (const id of projected.fileIds) {
+    const owner = ownershipByFileId.get(id)
     fileMeta.set(id, {
       link: snapshot.thumbs[id] ?? null,
       version: versionByFileId.get(id) ?? fallback,
+      assetId: owner?.assetId ?? id,
+      collectionId: owner?.collectionId ?? '',
     })
   }
 

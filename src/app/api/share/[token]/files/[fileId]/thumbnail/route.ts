@@ -17,7 +17,7 @@ type RouteContext = { params: Promise<{ token: string; fileId: string }> }
 export async function GET(request: Request, context: RouteContext) {
   const { token, fileId } = await context.params
   const shared = await sharedContext(token)
-  if (!shared) return new Response('Not found', { status: 404 })
+  if (!shared || !(await sharedFileAllowed(fileId))) return new Response('Not found', { status: 404 })
 
   const meta = shared.clientFolderId
     ? await sharedCollectionThumbMeta(shared.clientFolderId, shared.folderId, fileId)
@@ -26,7 +26,7 @@ export async function GET(request: Request, context: RouteContext) {
   if (etag && matchesEtag(request.headers.get('if-none-match'), etag)) {
     return new Response(null, {
       status: 304,
-      headers: { ETag: etag, 'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800' },
+      headers: { ETag: etag, 'Cache-Control': 'private, no-cache' },
     })
   }
 
@@ -56,7 +56,6 @@ export async function GET(request: Request, context: RouteContext) {
     }
   }
 
-  if (!(await sharedFileAllowed(fileId))) return new Response('Not found', { status: 404 })
   try {
     const thumbnail = await thumbnailClientFile(shared.folderId, fileId)
     if (!thumbnail) return placeholder()
@@ -70,7 +69,7 @@ function imageHeaders(mimeType: string, etag: string): HeadersInit {
   return {
     'Content-Type': mimeType,
     ...(etag ? { ETag: etag } : {}),
-    'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800',
+    'Cache-Control': 'private, no-cache',
   }
 }
 

@@ -26,13 +26,13 @@ export async function GET(request: Request, context: RouteContext) {
   if (!folder) return new Response('Not found', { status: 404 })
 
   const known = await libraryThumb(folder.id, fileId)
-  if (known.status === 'hidden') return new Response('Not found', { status: 404 })
+  if (known.status !== 'visible' && !known.adminPreview) return new Response('Not found', { status: 404 })
 
   const etag = known.status === 'visible' ? `W/"preview-${fileId}-${known.version}"` : ''
   if (etag && matchesEtag(request.headers.get('if-none-match'), etag)) {
     return new Response(null, {
       status: 304,
-      headers: { ETag: etag, 'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800' },
+      headers: { ETag: etag, 'Cache-Control': 'private, no-cache' },
     })
   }
 
@@ -77,7 +77,7 @@ function imageHeaders(mimeType: string, etag: string): HeadersInit {
     'Content-Type': mimeType,
     'Content-Disposition': 'inline',
     ...(etag ? { ETag: etag } : {}),
-    'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800',
+    'Cache-Control': 'private, no-cache',
   }
 }
 

@@ -31,7 +31,7 @@ export async function GET(request: Request, context: RouteContext) {
   if (etag && matchesEtag(request.headers.get('if-none-match'), etag)) {
     return new Response(null, {
       status: 304,
-      headers: { ETag: etag, 'Cache-Control': 'private, max-age=3600, stale-while-revalidate=86400' },
+      headers: { ETag: etag, 'Cache-Control': 'private, no-cache' },
     })
   }
 
@@ -70,7 +70,7 @@ function imageHeaders(mimeType: string, etag: string): HeadersInit {
   return {
     'Content-Type': mimeType,
     ...(etag ? { ETag: etag } : {}),
-    'Cache-Control': 'private, max-age=3600, stale-while-revalidate=86400',
+    'Cache-Control': 'private, no-cache',
   }
 }
 

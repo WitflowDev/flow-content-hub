@@ -53,7 +53,7 @@ export async function proxy(request: NextRequest) {
 async function sessionUser(token: string | undefined): Promise<SessionStamp | null> {
   if (!token) return null
   try {
-    const decoded = await adminAuth().verifySessionCookie(token, false)
+    const decoded = await adminAuth().verifySessionCookie(token, true)
     return { uid: decoded.uid, email: decoded.email ?? null }
   } catch (error) {
     recordMetric('auth.rejected')

@@ -1,6 +1,7 @@
 import 'server-only'
+import { cache } from 'react'
 import { readFolderName } from '@/lib/drive/client'
-import { readUserProfile } from '@/lib/firebase/profile'
+import { readCachedUserProfile } from '@/lib/firebase/profile'
 import { getFastSessionUser } from '@/lib/firebase/session'
 import { readPreviewTarget } from '@/lib/preview'
 
@@ -9,53 +10,9 @@ export type DriveFolder = {
   name: string
 }
 
-const FOLDER_TTL_MS = 60_000
-const MAX_FOLDER_CACHE = 500
-
-const folderCache = new Map<string, { folder: DriveFolder; expires: number }>()
-const folderInflight = new Map<string, Promise<DriveFolder | null>>()
-
-export async function driveFolderForUser(
+const resolveDriveFolder = cache(async function resolveDriveFolder(
   userId: string,
-  _email: string | null | undefined,
   knownFolderId?: string | null,
-): Promise<DriveFolder | null> {
-  const cached = readCachedFolder(userId, knownFolderId)
-  if (cached) return cached
-
-  const inflightKey =
-    knownFolderId === undefined ? `${userId}:lookup` : `${userId}:${knownFolderId ?? 'none'}`
-  const pending = folderInflight.get(inflightKey)
-  if (pending) return pending
-
-  const next = resolveDriveFolder(userId, knownFolderId)
-    .then((folder) => {
-      if (folder) {
-        if (folderCache.size >= MAX_FOLDER_CACHE) {
-          const oldest = folderCache.keys().next().value
-          if (oldest !== undefined) folderCache.delete(oldest)
-        }
-        folderCache.set(userId, { folder, expires: Date.now() + FOLDER_TTL_MS })
-      }
-      return folder
-    })
-    .finally(() => {
-      folderInflight.delete(inflightKey)
-    })
-  folderInflight.set(inflightKey, next)
-  return next
-}
-
-function readCachedFolder(userId: string, knownFolderId: string | null | undefined): DriveFolder | null {
-  const cached = folderCache.get(userId)
-  if (!cached || cached.expires <= Date.now()) return null
-  if (knownFolderId === undefined || knownFolderId === cached.folder.id) return cached.folder
-  return null
-}
-
-async function resolveDriveFolder(
-  userId: string,
-  knownFolderId: string | null | undefined,
 ): Promise<DriveFolder | null> {
   const folderId = knownFolderId === undefined ? await savedFolderId(userId) : knownFolderId
   if (!folderId) return null
@@ -65,10 +22,18 @@ async function resolveDriveFolder(
   } catch {
     return null
   }
+})
+
+export async function driveFolderForUser(
+  userId: string,
+  _email: string | null | undefined,
+  knownFolderId?: string | null,
+): Promise<DriveFolder | null> {
+  return resolveDriveFolder(userId, knownFolderId)
 }
 
 async function savedFolderId(userId: string): Promise<string | null> {
-  const profile = await readUserProfile(userId)
+  const profile = await readCachedUserProfile(userId)
   return profile?.driveFolderId ?? null
 }
 
