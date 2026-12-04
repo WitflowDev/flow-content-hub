@@ -265,6 +265,27 @@
 .day-landing .landing-marks p {margin:0;font-size:12px;line-height:1.55;color:#8d8e9d;text-align:left}
 .day-landing .landing-marks p:last-child {text-align:right}
 .day-landing .landing-marks .landing-signature {width:min(280px,100%);height:auto;margin:0}
+.day-landing .landing-marks-end {display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.day-landing .landing-legal {display:inline-flex;align-items:center;gap:8px;font-size:11.5px;color:#8d8e9d}
+.day-landing .landing-legal a:hover {color:var(--flow)}
+.day-landing .legal-header-actions {margin-left:auto;display:flex;align-items:center;gap:10px}
+.day-landing .legal-main {max-width:780px;padding:52px 0 72px}
+.day-landing .legal-head {margin-bottom:26px}
+.day-landing .legal-head h1 {font-size:clamp(30px,3.4vw,42px);letter-spacing:-.045em;line-height:1.08;font-weight:800;margin:10px 0 12px}
+.day-landing .legal-lead {font-size:15px;line-height:1.62;color:var(--muted);margin:0 0 10px}
+.day-landing .legal-meta {font-size:11.5px;color:#8d8e9d;margin:0;font-weight:600}
+.day-landing .legal-card {background:#fff;border:1px solid var(--line);border-radius:18px;padding:32px 34px}
+.day-landing .legal-section + .legal-section {margin-top:26px;padding-top:24px;border-top:1px solid var(--line)}
+.day-landing .legal-section h2 {font-size:18px;letter-spacing:-.02em;line-height:1.25;margin:0 0 10px;font-weight:800}
+.day-landing .legal-section p,.day-landing .legal-section li {font-size:14.5px;line-height:1.68;color:#464857}
+.day-landing .legal-section p {margin:0}
+.day-landing .legal-section p + p,.day-landing .legal-section p + ul {margin-top:10px}
+.day-landing .legal-section ul {margin:10px 0 0;padding-left:20px}
+.day-landing .legal-section li + li {margin-top:6px}
+.day-landing .legal-section a {color:var(--flow);font-weight:650}
+.day-landing .legal-section a:hover {text-decoration:underline}
+.day-landing .legal-footer-links {display:inline-flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:11.5px;color:#77788c}
+.day-landing .legal-footer-links a:hover,.day-landing .legal-footer-links a[aria-current="page"] {color:var(--flow);font-weight:650}
 .day-landing .site-footer {border-top:1px solid var(--line);margin-top:54px;padding:22px 0 28px}
 .day-landing .footer-inner {display:flex;align-items:center;gap:16px;justify-content:space-between}
 .day-landing .footer-inner img {width:99px;height:auto}
@@ -297,6 +318,7 @@
   .day-landing .pricing-grid,.day-landing .booking-grid,.day-landing .landing-marks {grid-template-columns:1fr}
   .day-landing .landing-marks {justify-items:center;gap:16px}
   .day-landing .landing-marks p,.day-landing .landing-marks p:last-child {text-align:center;max-width:520px}
+  .day-landing .landing-marks-end {align-items:center}
   .day-landing .plan-card {padding:19px 17px}
   .day-landing .price strong {font-size:32px}
 }
@@ -330,6 +352,8 @@
   .day-landing .field-row {grid-template-columns:1fr}
   .day-landing .footer-inner {flex-wrap:wrap}
   .day-landing .footer-inner span {flex-basis:100%}
+  .day-landing .legal-main {padding:34px 0 52px}
+  .day-landing .legal-card {padding:22px 18px}
 }
 @media (max-width:850px) {
   .day-landing .hub-preview {height:480px}

@@ -544,7 +544,14 @@ export function LandingScreen() {
             loading="lazy"
             decoding="async"
           />
-          <p>Flow Productions ©. All Rights Reserved.</p>
+          <div className="landing-marks-end">
+            <p>Flow Productions ©. All Rights Reserved.</p>
+            <nav className="landing-legal" aria-label="Legal">
+              <Link href="/privacy">Privacy Policy</Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/terms">Terms of Service</Link>
+            </nav>
+          </div>
         </div>
       </footer>
 

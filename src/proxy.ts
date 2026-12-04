@@ -24,6 +24,8 @@ export async function proxy(request: NextRequest) {
     path === '/' ||
     path === '/login' ||
     path === '/reset-password' ||
+    path === '/privacy' ||
+    path === '/terms' ||
     path === '/api/auth/session' ||
     path.startsWith('/share/') ||
     path.startsWith('/api/share/') ||

@@ -62,3 +62,24 @@ test('proxy checks session revocation and rejects revoked session cookies', asyn
   )
   expect(revokedApi.status).toBe(401)
 })
+
+test('privacy and terms pages are publicly accessible without a session', async () => {
+  const forwarded = vi.spyOn(NextResponse, 'next')
+
+  for (const pathname of ['/privacy', '/terms']) {
+    const response = await proxy(
+      new NextRequest(`http://localhost${pathname}`, {
+        headers: { [FLOW_UID_HEADER]: 'attacker', [FLOW_EMAIL_HEADER]: 'attacker@example.com' },
+      }),
+    )
+    expect(response.status).not.toBe(307)
+    expect(response.headers.get('location')).toBeNull()
+  }
+
+  expect(forwarded).toHaveBeenCalledTimes(2)
+  for (const call of forwarded.mock.calls) {
+    const headers = call[0]?.request?.headers
+    expect(headers?.get(FLOW_UID_HEADER)).toBeNull()
+    expect(headers?.get(FLOW_EMAIL_HEADER)).toBeNull()
+  }
+})
