@@ -485,7 +485,6 @@ export function LandingScreen() {
               <span className="eyebrow">CALENDAR</span>
               <h2 id="bookingTitle">Choose the first day.</h2>
             </div>
-            <p>Pick a preferred date. We confirm it with you before booking.</p>
           </div>
           <ContentDayBooking mode="ask" plan={plan} onPlanChange={setPlan} />
         </section>
