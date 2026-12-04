@@ -479,7 +479,7 @@ export function LandingScreen() {
           </p>
         </section>
 
-        <section className="section booking-section container" aria-labelledby="bookingTitle">
+        <section id="agenda" className="section booking-section container" aria-labelledby="bookingTitle">
           <div className="section-heading">
             <div>
               <span className="eyebrow">CALENDAR</span>

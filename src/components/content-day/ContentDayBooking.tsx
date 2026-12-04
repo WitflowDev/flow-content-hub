@@ -309,7 +309,6 @@ export function ContentDayBooking({
     <div
       ref={containerRef}
       className="booking-grid"
-      id={mode === 'ask' ? 'agenda' : undefined}
       onFocusCapture={() => setLoadAvailability(true)}
       onPointerDownCapture={() => setLoadAvailability(true)}
     >
