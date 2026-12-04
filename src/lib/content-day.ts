@@ -23,7 +23,7 @@ export type ContentDayDraft = {
   company: string
 }
 
-export type ContentDayRequestStatus = 'requested' | 'confirmed'
+export type ContentDayRequestStatus = 'requested' | 'confirming' | 'confirmed'
 
 export type ContentDayRequest = {
   id: string

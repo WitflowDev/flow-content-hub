@@ -43,7 +43,6 @@ export function companyFolderName(companyName: string): string | null {
 export async function createClientDriveFolder(companyName: string): Promise<{ id: string; name: string }> {
   const base = companyFolderName(companyName)
   if (!base) throw new Error('Enter a company name.')
-  await organizeClientFolders()
   const parentId = await clientsFolderId()
   const name = await nextFolderName(parentId, base)
   const created = await ownerJson<DriveFile>('files?fields=id,name,parents,owners(emailAddress)', {

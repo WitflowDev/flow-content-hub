@@ -1,4 +1,5 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import { FieldValue } from 'firebase-admin/firestore'
 import {
   isContentDayPlan,
@@ -10,7 +11,15 @@ import {
 import { adminDb } from '@/lib/firebase/admin'
 
 const COLLECTION = 'contentDayRequests'
+const RESERVATIONS = 'contentDayReservations'
 const DOC_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
+const CONFIRM_LEASE_MS = 60_000
+
+export type ClaimContentDayResult =
+  | { status: 'claimed'; request: ContentDayRequest; claimToken: string; recovered: boolean }
+  | { status: 'already-confirmed'; request: ContentDayRequest; eventId: string }
+  | { status: 'date-taken'; date: string }
+  | { status: 'not-open' }
 
 export async function saveContentDayRequest(input: {
   accountId: string
@@ -44,35 +53,130 @@ export async function saveContentDayRequest(input: {
 }
 
 export async function listRequestedContentDays(): Promise<ContentDayRequest[]> {
-  const snap = await adminDb().collection(COLLECTION).where('status', '==', 'requested').limit(50).get()
+  const snap = await adminDb()
+    .collection(COLLECTION)
+    .where('status', 'in', ['requested', 'confirming'])
+    .limit(50)
+    .get()
   return snap.docs.flatMap((item) => {
     const row = readRequest(item.id, item.data() as Record<string, unknown>)
     return row ? [row] : []
   })
 }
 
-export async function claimContentDayForConfirm(id: string): Promise<ContentDayRequest | null> {
-  if (!DOC_ID_PATTERN.test(id)) return null
+export async function isContentDayDateReserved(date: string, now = Date.now()): Promise<boolean> {
+  if (!parseDateKey(date)) return false
+  const snap = await adminDb().collection(RESERVATIONS).doc(date).get()
+  if (!snap.exists) return false
+  const status = text(snap.get('status'))
+  if (status === 'confirmed') return true
+  if (status === 'confirming') {
+    const claimedAt = numberField(snap.get('claimedAt'))
+    return now - claimedAt < CONFIRM_LEASE_MS
+  }
+  return false
+}
+
+export async function claimContentDayForConfirm(
+  id: string,
+  options?: { now?: number },
+): Promise<ClaimContentDayResult> {
+  if (!DOC_ID_PATTERN.test(id)) return { status: 'not-open' }
+  const now = options?.now ?? Date.now()
   const db = adminDb()
   const ref = db.collection(COLLECTION).doc(id)
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref)
-    if (!snap.exists) return null
+    if (!snap.exists) return { status: 'not-open' }
     const row = readRequest(snap.id, (snap.data() ?? {}) as Record<string, unknown>)
-    if (!row || row.status !== 'requested') return null
-    tx.set(ref, { status: 'confirming' }, { merge: true })
-    return row
+    if (!row) return { status: 'not-open' }
+    if (row.status === 'confirmed') {
+      return { status: 'already-confirmed', request: row, eventId: text(snap.get('eventId')) }
+    }
+
+    const resRef = db.collection(RESERVATIONS).doc(row.date)
+    const resSnap = await tx.get(resRef)
+    if (resSnap.exists) {
+      const resStatus = text(resSnap.get('status'))
+      const resRequestId = text(resSnap.get('requestId'))
+      const resEventId = text(resSnap.get('eventId'))
+      const resClaimedAt = numberField(resSnap.get('claimedAt'))
+
+      if (resStatus === 'confirmed') {
+        if (resRequestId === row.id) {
+          tx.set(
+            ref,
+            {
+              status: 'confirmed',
+              eventId: resEventId,
+              claimToken: '',
+              confirmedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          )
+          return {
+            status: 'already-confirmed',
+            request: { ...row, status: 'confirmed' },
+            eventId: resEventId,
+          }
+        }
+        return { status: 'date-taken', date: row.date }
+      }
+
+      if (resStatus === 'confirming' && now - resClaimedAt < CONFIRM_LEASE_MS) {
+        return resRequestId === row.id ? { status: 'not-open' } : { status: 'date-taken', date: row.date }
+      }
+    }
+
+    const claimToken = randomUUID()
+    tx.set(
+      resRef,
+      {
+        date: row.date,
+        status: 'confirming',
+        requestId: row.id,
+        claimToken,
+        claimedAt: now,
+        eventId: '',
+      },
+      { merge: true },
+    )
+    tx.set(
+      ref,
+      {
+        status: 'confirming',
+        claimToken,
+        confirmStartedAt: now,
+      },
+      { merge: true },
+    )
+    return {
+      status: 'claimed',
+      request: { ...row, status: 'confirming' },
+      claimToken,
+      recovered: row.status === 'confirming',
+    }
   })
 }
 
-export async function releaseContentDayClaim(id: string): Promise<void> {
-  if (!DOC_ID_PATTERN.test(id)) return
+export async function releaseContentDayClaim(id: string, date: string, claimToken: string): Promise<void> {
+  if (!DOC_ID_PATTERN.test(id) || !parseDateKey(date) || !claimToken) return
   const db = adminDb()
   const ref = db.collection(COLLECTION).doc(id)
+  const resRef = db.collection(RESERVATIONS).doc(date)
   await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref)
-    if (!snap.exists || snap.get('status') !== 'confirming') return
-    tx.set(ref, { status: 'requested' }, { merge: true })
+    const [snap, resSnap] = await Promise.all([tx.get(ref), tx.get(resRef)])
+    if (snap.exists && snap.get('status') === 'confirming' && text(snap.get('claimToken')) === claimToken) {
+      tx.set(ref, { status: 'requested', claimToken: '' }, { merge: true })
+    }
+    if (
+      resSnap.exists &&
+      resSnap.get('status') === 'confirming' &&
+      text(resSnap.get('requestId')) === id &&
+      text(resSnap.get('claimToken')) === claimToken
+    ) {
+      tx.delete(resRef)
+    }
   })
 }
 
@@ -85,16 +189,47 @@ export async function requestedContentDay(id: string): Promise<ContentDayRequest
   return row
 }
 
-export async function markContentDayConfirmed(id: string, eventId: string): Promise<void> {
-  if (!DOC_ID_PATTERN.test(id)) return
-  await adminDb().collection(COLLECTION).doc(id).set(
-    {
-      status: 'confirmed',
-      eventId,
-      confirmedAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true },
-  )
+export async function markContentDayConfirmed(
+  id: string,
+  date: string,
+  eventId: string,
+  claimToken?: string,
+): Promise<void> {
+  if (!DOC_ID_PATTERN.test(id) || !parseDateKey(date)) return
+  const db = adminDb()
+  const ref = db.collection(COLLECTION).doc(id)
+  const resRef = db.collection(RESERVATIONS).doc(date)
+  await db.runTransaction(async (tx) => {
+    const [snap, resSnap] = await Promise.all([tx.get(ref), tx.get(resRef)])
+    if (claimToken) {
+      const reqToken = snap.exists ? text(snap.get('claimToken')) : ''
+      const resToken = resSnap.exists ? text(resSnap.get('claimToken')) : ''
+      if (snap.exists && reqToken && reqToken !== claimToken) return
+      if (resSnap.exists && resToken && resToken !== claimToken) return
+    }
+    tx.set(
+      ref,
+      {
+        status: 'confirmed',
+        eventId,
+        claimToken: '',
+        confirmedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    )
+    tx.set(
+      resRef,
+      {
+        date,
+        status: 'confirmed',
+        requestId: id,
+        eventId,
+        claimToken: '',
+        confirmedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    )
+  })
 }
 
 function readRequest(id: string, data: Record<string, unknown>): ContentDayRequest | null {
@@ -114,6 +249,7 @@ function readRequest(id: string, data: Record<string, unknown>): ContentDayReque
 function isRequestStatus(value: string): value is ContentDayRequestStatus {
   switch (value) {
     case 'requested':
+    case 'confirming':
     case 'confirmed':
       return true
     default:
@@ -123,4 +259,8 @@ function isRequestStatus(value: string): value is ContentDayRequestStatus {
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+function numberField(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }

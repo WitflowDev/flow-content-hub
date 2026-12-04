@@ -1,4 +1,5 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import type { DocumentSnapshot } from 'firebase-admin/firestore'
 import { adminDb } from '@/lib/firebase/admin'
 
@@ -18,6 +19,9 @@ export type JobRecord = {
   attempts: number
   runAt: number
   leaseUntil: number
+  leaseToken: string
+  rerunRequested: boolean
+  warmCursor: number
   error: string
   filePath: string
 }
@@ -32,6 +36,8 @@ export async function enqueueJob(input: {
   uid: string
   collectionId?: string
   fileIds?: string[]
+  requestRerunIfRunning?: boolean
+  warmCursor?: number
 }): Promise<string> {
   const db = adminDb()
   const fixed = input.kind === 'collection-zip' || input.kind === 'press-kit' ? '' : `${input.kind}_${input.folderId}`
@@ -47,6 +53,9 @@ export async function enqueueJob(input: {
     attempts: 0,
     runAt: Date.now(),
     leaseUntil: 0,
+    leaseToken: '',
+    rerunRequested: false,
+    warmCursor: typeof input.warmCursor === 'number' && input.warmCursor >= 0 ? input.warmCursor : 0,
     error: '',
     filePath: '',
   }
@@ -63,7 +72,12 @@ export async function enqueueJob(input: {
       const leaseUntil = numberField(existing.get('leaseUntil'))
       const now = Date.now()
       if (status === 'queued') return
-      if (status === 'running' && leaseUntil > now) return
+      if (status === 'running' && leaseUntil > now) {
+        if (input.kind === 'sync-library' || input.requestRerunIfRunning === true) {
+          tx.update(ref, { rerunRequested: true })
+        }
+        return
+      }
     }
     tx.set(ref, payload)
   })
@@ -74,21 +88,21 @@ export async function claimJob(): Promise<JobRecord | null> {
   const db = adminDb()
   const now = Date.now()
   const [waitingSnap, runningSnap] = await Promise.all([
-    db.collection('jobs').where('status', '==', 'queued').limit(50).get(),
-    db.collection('jobs').where('status', '==', 'running').limit(20).get(),
+    db.collection('jobs').where('status', '==', 'queued').where('runAt', '<=', now).orderBy('runAt', 'asc').limit(10).get(),
+    db
+      .collection('jobs')
+      .where('status', '==', 'running')
+      .where('leaseUntil', '<=', now)
+      .orderBy('leaseUntil', 'asc')
+      .limit(10)
+      .get(),
   ])
 
-  const readyQueued = waitingSnap.docs
-    .filter((doc) => numberField(doc.get('runAt')) <= now)
-    .sort((left, right) => numberField(left.get('runAt')) - numberField(right.get('runAt')))
-
-  const expiredRunning = runningSnap.docs
-    .filter((doc) => numberField(doc.get('leaseUntil')) <= now)
-    .sort((left, right) => numberField(left.get('leaseUntil')) - numberField(right.get('leaseUntil')))
-
-  const candidate = readyQueued[0] ?? expiredRunning[0]
-  if (!candidate) return null
-  return claimSpecificJob(candidate.id)
+  for (const candidate of [...waitingSnap.docs, ...runningSnap.docs]) {
+    const claimed = await claimSpecificJob(candidate.id)
+    if (claimed) return claimed
+  }
+  return null
 }
 
 export async function claimSpecificJob(id: string): Promise<JobRecord | null> {
@@ -107,39 +121,139 @@ export async function claimSpecificJob(id: string): Promise<JobRecord | null> {
     if (!isQueuedReady && !isExpiredRunning) return null
     const attempts = numberField(snap.get('attempts')) + 1
     const nextLease = now + LEASE_MS
-    tx.update(snap.ref, { status: 'running', attempts, leaseUntil: nextLease })
-    return toRecord(snap.id, snap, attempts, nextLease)
+    const leaseToken = randomUUID()
+    tx.update(snap.ref, {
+      status: 'running',
+      attempts,
+      leaseUntil: nextLease,
+      leaseToken,
+      rerunRequested: false,
+    })
+    return toRecord(snap.id, snap, {
+      status: 'running',
+      attempts,
+      leaseUntil: nextLease,
+      leaseToken,
+      rerunRequested: false,
+    })
   })
 }
 
-export async function completeJob(id: string, filePath = ''): Promise<void> {
-  await adminDb().collection('jobs').doc(id).update({
-    status: 'done',
-    error: '',
-    filePath,
-    leaseUntil: 0,
-    finishedAt: Date.now(),
+export async function renewJobLease(
+  id: string,
+  leaseToken: string,
+  extraFields?: { warmCursor?: number },
+): Promise<boolean> {
+  if (!JOB_ID_PATTERN.test(id) || !leaseToken) return false
+  const db = adminDb()
+  const ref = db.collection('jobs').doc(id)
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return false
+    if (snap.get('status') !== 'running' || text(snap.get('leaseToken')) !== leaseToken) {
+      return false
+    }
+    const patch: Record<string, unknown> = { leaseUntil: Date.now() + LEASE_MS }
+    if (typeof extraFields?.warmCursor === 'number' && extraFields.warmCursor >= 0) {
+      patch.warmCursor = extraFields.warmCursor
+    }
+    tx.update(ref, patch)
+    return true
   })
 }
 
-export async function requeueJob(id: string, delayMs = 1000): Promise<void> {
-  await adminDb().collection('jobs').doc(id).update({
-    status: 'queued',
-    error: '',
-    leaseUntil: 0,
-    attempts: 0,
-    runAt: Date.now() + delayMs,
+export async function completeJob(
+  id: string,
+  leaseToken: string,
+  filePath = '',
+): Promise<{ applied: boolean; rerunQueued: boolean }> {
+  if (!JOB_ID_PATTERN.test(id) || !leaseToken) return { applied: false, rerunQueued: false }
+  const db = adminDb()
+  const ref = db.collection('jobs').doc(id)
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return { applied: false, rerunQueued: false }
+    if (snap.get('status') !== 'running' || text(snap.get('leaseToken')) !== leaseToken) {
+      return { applied: false, rerunQueued: false }
+    }
+    if (snap.get('rerunRequested') === true) {
+      tx.update(ref, {
+        status: 'queued',
+        error: '',
+        filePath: '',
+        leaseUntil: 0,
+        leaseToken: '',
+        attempts: 0,
+        rerunRequested: false,
+        runAt: Date.now(),
+      })
+      return { applied: true, rerunQueued: true }
+    }
+    tx.update(ref, {
+      status: 'done',
+      error: '',
+      filePath,
+      leaseUntil: 0,
+      leaseToken: '',
+      rerunRequested: false,
+      warmCursor: 0,
+      finishedAt: Date.now(),
+    })
+    return { applied: true, rerunQueued: false }
   })
 }
 
-export async function failJob(id: string, attempts: number, error: unknown): Promise<void> {
+export async function requeueJob(
+  id: string,
+  leaseToken: string,
+  delayMs = 1000,
+  warmCursor?: number,
+): Promise<boolean> {
+  if (!JOB_ID_PATTERN.test(id) || !leaseToken) return false
+  const db = adminDb()
+  const ref = db.collection('jobs').doc(id)
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return false
+    if (snap.get('status') !== 'running' || text(snap.get('leaseToken')) !== leaseToken) {
+      return false
+    }
+    const patch: Record<string, unknown> = {
+      status: 'queued',
+      error: '',
+      leaseUntil: 0,
+      leaseToken: '',
+      attempts: 0,
+      runAt: Date.now() + delayMs,
+    }
+    if (typeof warmCursor === 'number' && warmCursor >= 0) {
+      patch.warmCursor = warmCursor
+    }
+    tx.update(ref, patch)
+    return true
+  })
+}
+
+export async function failJob(id: string, leaseToken: string, attempts: number, error: unknown): Promise<boolean> {
+  if (!JOB_ID_PATTERN.test(id) || !leaseToken) return false
   const message = error instanceof Error ? error.message : 'The job failed.'
   const again = attempts < MAX_ATTEMPTS
-  await adminDb().collection('jobs').doc(id).update({
-    status: again ? 'queued' : 'error',
-    error: message,
-    leaseUntil: 0,
-    runAt: Date.now() + attempts * 30_000,
+  const db = adminDb()
+  const ref = db.collection('jobs').doc(id)
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return false
+    if (snap.get('status') !== 'running' || text(snap.get('leaseToken')) !== leaseToken) {
+      return false
+    }
+    tx.update(ref, {
+      status: again ? 'queued' : 'error',
+      error: message,
+      leaseUntil: 0,
+      leaseToken: '',
+      runAt: Date.now() + attempts * 30_000,
+    })
+    return true
   })
 }
 
@@ -147,14 +261,25 @@ export async function readJob(id: string): Promise<JobRecord | null> {
   if (!JOB_ID_PATTERN.test(id)) return null
   const snap = await adminDb().collection('jobs').doc(id).get()
   if (!snap.exists) return null
-  return toRecord(snap.id, snap, numberField(snap.get('attempts')), numberField(snap.get('leaseUntil')))
+  return toRecord(snap.id, snap, {
+    status: jobStatus(snap.get('status')),
+    attempts: numberField(snap.get('attempts')),
+    leaseUntil: numberField(snap.get('leaseUntil')),
+    leaseToken: text(snap.get('leaseToken')),
+    rerunRequested: snap.get('rerunRequested') === true,
+  })
 }
 
 function toRecord(
   id: string,
   snap: DocumentSnapshot,
-  attempts: number,
-  leaseUntil: number,
+  overrides: {
+    status: JobStatus
+    attempts: number
+    leaseUntil: number
+    leaseToken: string
+    rerunRequested: boolean
+  },
 ): JobRecord | null {
   const kind = snap.get('kind')
   if (!isJobKind(kind)) return null
@@ -166,10 +291,13 @@ function toRecord(
     uid: text(snap.get('uid')),
     collectionId: text(snap.get('collectionId')),
     fileIds: Array.isArray(fileIds) ? fileIds.filter((item): item is string => typeof item === 'string') : [],
-    status: jobStatus(snap.get('status')),
-    attempts,
+    status: overrides.status,
+    attempts: overrides.attempts,
     runAt: numberField(snap.get('runAt')),
-    leaseUntil,
+    leaseUntil: overrides.leaseUntil,
+    leaseToken: overrides.leaseToken,
+    rerunRequested: overrides.rerunRequested,
+    warmCursor: numberField(snap.get('warmCursor')),
     error: text(snap.get('error')),
     filePath: text(snap.get('filePath')),
   }

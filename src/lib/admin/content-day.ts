@@ -1,8 +1,17 @@
 'use server'
 
-import { busyContentDayKeys, contentDayCalendarConfigured, createContentDayEvent } from '@/lib/calendar/content-day'
+import {
+  busyContentDayKeys,
+  contentDayCalendarConfigured,
+  createContentDayEvent,
+  getContentDayEvent,
+} from '@/lib/calendar/content-day'
 import { canRequestContentDay, contentDayPlans, firstContentDay, parseDateKey } from '@/lib/content-day'
-import { claimContentDayForConfirm, markContentDayConfirmed, releaseContentDayClaim } from '@/lib/content-day-requests'
+import {
+  claimContentDayForConfirm,
+  markContentDayConfirmed,
+  releaseContentDayClaim,
+} from '@/lib/content-day-requests'
 import { requireAdmin } from '@/lib/auth/admin'
 
 type Result = { ok: true } | { ok: false; message: string }
@@ -13,29 +22,65 @@ export async function confirmContentDay(input: { id: string }): Promise<Result> 
   if (!contentDayCalendarConfigured()) {
     return { ok: false, message: 'Google Calendar is not connected yet.' }
   }
-  const request = await claimContentDayForConfirm(input.id)
-  if (!request) return { ok: false, message: 'That Content Day request is no longer open.' }
+
+  const claim = await claimContentDayForConfirm(input.id)
+  if (claim.status === 'already-confirmed') return { ok: true }
+  if (claim.status === 'date-taken') {
+    return { ok: false, message: 'That day is already taken on the calendar.' }
+  }
+  if (claim.status === 'not-open') {
+    return { ok: false, message: 'That Content Day request is no longer open.' }
+  }
+
+  const { request, claimToken } = claim
   const date = parseDateKey(request.date)
   if (!date || !canRequestContentDay(date, firstContentDay().minDate)) {
-    await releaseContentDayClaim(request.id).catch(() => undefined)
+    await releaseContentDayClaim(request.id, request.date, claimToken).catch(() => undefined)
     return { ok: false, message: 'That date can no longer be booked.' }
   }
+
+  let createdEventId = ''
   try {
-    const busy = await busyContentDayKeys(request.date, request.date)
-    if (busy.includes(request.date)) {
-      await releaseContentDayClaim(request.id).catch(() => undefined)
+    const existing = await getContentDayEvent(request.date)
+    if (existing) {
+      if (existing.requestId === request.id) {
+        createdEventId = existing.id
+        await markContentDayConfirmed(request.id, request.date, existing.id, claimToken)
+        return { ok: true }
+      }
+      await releaseContentDayClaim(request.id, request.date, claimToken).catch(() => undefined)
       return { ok: false, message: 'That day is already taken on the calendar.' }
     }
-    const eventId = await createContentDayEvent({
+
+    const busy = await busyContentDayKeys(request.date, request.date)
+    if (busy.includes(request.date)) {
+      await releaseContentDayClaim(request.id, request.date, claimToken).catch(() => undefined)
+      return { ok: false, message: 'That day is already taken on the calendar.' }
+    }
+
+    createdEventId = await createContentDayEvent({
+      requestId: request.id,
       date: request.date,
       company: request.company,
       name: request.name,
       email: request.email,
       plan: contentDayPlans[request.plan].name,
     })
-    await markContentDayConfirmed(request.id, eventId)
+    await markContentDayConfirmed(request.id, request.date, createdEventId, claimToken)
   } catch (error) {
-    await releaseContentDayClaim(request.id).catch(() => undefined)
+    if (!createdEventId) {
+      const existing = await getContentDayEvent(request.date).catch(() => null)
+      if (existing && existing.requestId === request.id) {
+        try {
+          await markContentDayConfirmed(request.id, request.date, existing.id, claimToken)
+          return { ok: true }
+        } catch {
+          // Leave in confirming so a retry can reconcile without reopening the slot.
+        }
+      } else if (!existing) {
+        await releaseContentDayClaim(request.id, request.date, claimToken).catch(() => undefined)
+      }
+    }
     const message = error instanceof Error ? error.message : ''
     if (message.length > 0 && message.length <= 180) return { ok: false, message }
     return { ok: false, message: 'The Content Day could not be added to Google Calendar.' }

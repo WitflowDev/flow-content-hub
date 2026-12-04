@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { busyContentDayKeys, contentDayCalendarConfigured } from '@/lib/calendar/content-day'
 import { canRequestContentDay, firstContentDay, isContentDayPlan, parseDateKey } from '@/lib/content-day'
-import { saveContentDayRequest } from '@/lib/content-day-requests'
+import { isContentDayDateReserved, saveContentDayRequest } from '@/lib/content-day-requests'
 import { getSessionUser } from '@/lib/firebase/session'
 
 export const runtime = 'nodejs'
@@ -22,6 +22,9 @@ export async function POST(request: Request) {
   const date = parseDateKey(parsed.date)
   if (!date || !canRequestContentDay(date, firstContentDay().minDate)) {
     return NextResponse.json({ error: 'Choose an available date.' }, { status: 400 })
+  }
+  if (await isContentDayDateReserved(parsed.date)) {
+    return NextResponse.json({ error: 'That day is no longer available.' }, { status: 409 })
   }
   if (contentDayCalendarConfigured()) {
     try {

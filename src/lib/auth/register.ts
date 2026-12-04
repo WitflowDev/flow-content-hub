@@ -17,8 +17,10 @@ export type SignupDetails = {
 const PROVISION_LOCK_MS = 2 * 60 * 1000
 
 export async function registerAccount(details: SignupDetails): Promise<RegisterResult> {
-  const companyName = companyFolderName(details.companyName)
-  if (!companyName) return { status: 'error', message: 'Enter a company name.' }
+  const validated = validateSignupDetails(details)
+  if (!validated.ok) return { status: 'error', message: validated.message }
+
+  const { companyName, taxNumber, address, postalCode } = validated.value
 
   const user = await getSessionUser()
   if (!user?.email) return { status: 'error', message: 'The account could not be saved.' }
@@ -63,9 +65,9 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
         email: user.email,
         name: typeof claimed.savedName === 'string' ? claimed.savedName : '',
         companyName,
-        taxNumber: cleanDetail(details.taxNumber, 40),
-        address: cleanDetail(details.address, 200),
-        postalCode: cleanDetail(details.postalCode, 30),
+        taxNumber,
+        address,
+        postalCode,
         driveFolderId,
         folderProvisioningUntil: 0,
         role: claimed.role === 'admin' ? 'admin' : 'client',
@@ -87,6 +89,36 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
   }
 
   return { status: 'session' }
+}
+
+function validateSignupDetails(
+  input: unknown,
+): { ok: true; value: SignupDetails } | { ok: false; message: string } {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, message: 'Invalid account details.' }
+  }
+  const record = input as Record<string, unknown>
+  if (
+    typeof record.companyName !== 'string' ||
+    typeof record.taxNumber !== 'string' ||
+    typeof record.address !== 'string' ||
+    typeof record.postalCode !== 'string'
+  ) {
+    return { ok: false, message: 'Invalid account details.' }
+  }
+  const companyName = companyFolderName(record.companyName)
+  if (!companyName || companyName.length > 120) {
+    return { ok: false, message: 'Enter a valid company name.' }
+  }
+  return {
+    ok: true,
+    value: {
+      companyName,
+      taxNumber: cleanDetail(record.taxNumber, 40),
+      address: cleanDetail(record.address, 200),
+      postalCode: cleanDetail(record.postalCode, 30),
+    },
+  }
 }
 
 function cleanDetail(value: string, maxLength: number): string {

@@ -1,4 +1,5 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import type { LibrarySnapshot } from '@/lib/drive/library'
 import { adminDb } from '@/lib/firebase/admin'
 
@@ -10,6 +11,7 @@ const MEMORY_CACHE_TTL_MS = 20_000
 const MAX_MEMORY_INDEXES = 200
 const THUMB_MEMORY_TTL_MS = 5 * 60_000
 const THUMB_MEMORY_MAX_BYTES = 32 * 1024 * 1024
+export const GENERATION_RETENTION_MS = 10 * 60_000
 
 export type StoredLibrary = {
   snapshot: LibrarySnapshot
@@ -80,9 +82,47 @@ function writeIndexMemory(folderId: string, value: StoredLibrary | null): void {
   indexCache.set(folderId, { value, expiresAt: Date.now() + MEMORY_CACHE_TTL_MS })
 }
 
-export async function writeLibraryIndex(folderId: string, snapshot: LibrarySnapshot): Promise<void> {
+export function clearLibraryIndexCache(): void {
+  indexCache.clear()
+  indexInflight.clear()
+  thumbCache.clear()
+  thumbInflight.clear()
+  thumbCacheBytes = 0
+}
+
+type RetainedGeneration = {
+  generation: string
+  retiredAt: number
+}
+
+function parseRetainedGenerations(value: unknown): RetainedGeneration[] {
+  if (!Array.isArray(value)) return []
+  const out: RetainedGeneration[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    if (typeof record.generation !== 'string' || !record.generation) continue
+    if (typeof record.retiredAt !== 'number' || !Number.isFinite(record.retiredAt)) continue
+    out.push({ generation: record.generation, retiredAt: record.retiredAt })
+  }
+  return out
+}
+
+function parseGenerationTimestamp(docId: string): number {
+  const match = /^g(\d+)_/.exec(docId)
+  if (!match) return 0
+  const ts = Number(match[1])
+  return Number.isFinite(ts) ? ts : 0
+}
+
+export async function writeLibraryIndex(
+  folderId: string,
+  snapshot: LibrarySnapshot,
+  options?: { now?: number },
+): Promise<{ version: number; generation: string }> {
+  const now = options?.now ?? Date.now()
   const parts = splitUtf8Payload(JSON.stringify(snapshot))
-  const generation = `g${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const generation = `g${now}_${randomUUID().slice(0, 8)}`
   const db = adminDb()
   const index = db.collection('libraryIndex').doc(folderId)
   const partsCol = index.collection('parts')
@@ -92,24 +132,80 @@ export async function writeLibraryIndex(folderId: string, snapshot: LibrarySnaps
     const batch = db.batch()
     const end = Math.min(start + WRITE_BATCH_DOCS, parts.length)
     for (let i = start; i < end; i += 1) {
-      batch.set(partsCol.doc(`${generation}_${i}`), { json: parts[i] })
+      batch.set(partsCol.doc(`${generation}_${i}`), {
+        json: parts[i],
+        generation,
+        createdAt: now,
+      })
     }
     await batch.commit()
   }
 
-  const syncedAt = Date.now()
-  await index.set({ syncedAt, chunks: parts.length, generation }, { merge: true })
-  writeIndexMemory(folderId, { snapshot, syncedAt })
+  const committed = await db.runTransaction(async (tx) => {
+    const existing = await tx.get(index)
+    const prevVersion = existing.exists && typeof existing.get('version') === 'number' ? (existing.get('version') as number) : 0
+    const prevSyncedAt = existing.exists && typeof existing.get('syncedAt') === 'number' ? (existing.get('syncedAt') as number) : 0
+    const prevGeneration =
+      existing.exists && typeof existing.get('generation') === 'string' ? (existing.get('generation') as string) : ''
+    const existingRetained = existing.exists ? parseRetainedGenerations(existing.get('retainedGenerations')) : []
 
-  // Delete stale chunks from previous generations using field-masked ID-only reads.
-  const keep = new Set(parts.map((_, i) => `${generation}_${i}`))
-  const saved = await partsCol.select().get()
-  const stale = saved.docs.filter((doc) => !keep.has(doc.id))
+    const nextVersion = prevVersion + 1
+    const syncedAt = Math.max(now, prevSyncedAt + 1)
+
+    const mergedRetained: RetainedGeneration[] = []
+    const seen = new Set<string>([generation])
+    if (prevGeneration && !seen.has(prevGeneration)) {
+      seen.add(prevGeneration)
+      mergedRetained.push({ generation: prevGeneration, retiredAt: syncedAt })
+    }
+    for (const item of existingRetained) {
+      if (seen.has(item.generation)) continue
+      seen.add(item.generation)
+      mergedRetained.push(item)
+    }
+
+    const keptRetained = mergedRetained.filter(
+      (item, idx) => idx === 0 || syncedAt - item.retiredAt < GENERATION_RETENTION_MS,
+    )
+
+    tx.set(
+      index,
+      {
+        syncedAt,
+        chunks: parts.length,
+        generation,
+        version: nextVersion,
+        previousGeneration: prevGeneration,
+        retainedGenerations: keptRetained,
+      },
+      { merge: true },
+    )
+    return { syncedAt, version: nextVersion, keptRetained }
+  })
+
+  writeIndexMemory(folderId, { snapshot, syncedAt: committed.syncedAt })
+
+  // Delete stale chunks outside the retention window while preserving the active generation,
+  // retained previous generations, and any in-progress uploads from concurrent workers.
+  const keepGenerations = new Set<string>([generation, ...committed.keptRetained.map((item) => item.generation)])
+  const saved = await partsCol.select('generation', 'createdAt').get()
+  const stale = saved.docs.filter((doc) => {
+    const rawGen = doc.get('generation')
+    const sep = doc.id.lastIndexOf('_')
+    const docGen = typeof rawGen === 'string' && rawGen ? rawGen : sep > 0 ? doc.id.slice(0, sep) : doc.id
+    if (keepGenerations.has(docGen)) return false
+    const rawCreated = doc.get('createdAt')
+    const docCreatedAt =
+      typeof rawCreated === 'number' && Number.isFinite(rawCreated) ? rawCreated : parseGenerationTimestamp(doc.id)
+    if (docCreatedAt > 0 && committed.syncedAt - docCreatedAt < GENERATION_RETENTION_MS) return false
+    return true
+  })
   for (let start = 0; start < stale.length; start += 400) {
     const cleanup = db.batch()
     for (const doc of stale.slice(start, start + 400)) cleanup.delete(doc.ref)
     await cleanup.commit()
   }
+  return { version: committed.version, generation }
 }
 
 export async function readLibraryIndex(folderId: string): Promise<StoredLibrary | null> {
@@ -156,6 +252,15 @@ async function fetchLibraryIndex(folderId: string): Promise<StoredLibrary | null
 export async function listStoredThumbIds(folderId: string): Promise<Set<string>> {
   const snap = await adminDb().collection('libraryIndex').doc(folderId).collection('thumbs').select().get()
   return new Set(snap.docs.map((doc) => doc.id))
+}
+
+export async function listExistingThumbIds(folderId: string, fileIds: readonly string[]): Promise<Set<string>> {
+  if (fileIds.length === 0) return new Set()
+  const db = adminDb()
+  const thumbsCol = db.collection('libraryIndex').doc(folderId).collection('thumbs')
+  const refs = fileIds.map((fileId) => thumbsCol.doc(fileId))
+  const snaps = await db.getAll(...refs)
+  return new Set(snaps.filter((snap) => snap.exists).map((snap) => snap.id))
 }
 
 export async function readStoredThumb(

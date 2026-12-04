@@ -15,7 +15,8 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname
   // High-frequency media routes authenticate directly via getFastSessionUser() (local JWT check).
-  if (path.startsWith('/api/drive/files/') || path.startsWith('/api/brand/')) {
+  // The cron route authenticates directly via CRON_SECRET Bearer token.
+  if (path.startsWith('/api/drive/files/') || path.startsWith('/api/brand/') || path === '/api/cron/jobs') {
     return continueWithUser(request, null)
   }
   const user = await sessionUser(request.cookies.get(SESSION_COOKIE)?.value)

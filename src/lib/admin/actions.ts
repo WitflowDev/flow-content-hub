@@ -96,7 +96,12 @@ export async function setCollectionPublished(input: {
     title: folder.name,
     published: input.published,
   })
-  const jobId = await enqueueJob({ kind: 'sync-library', folderId: profile.driveFolderId, uid: 'admin' })
+  const jobId = await enqueueJob({
+    kind: 'sync-library',
+    folderId: profile.driveFolderId,
+    uid: 'admin',
+    requestRerunIfRunning: true,
+  })
   after(() => drainJob(jobId))
   return { ok: true }
 }
