@@ -12,25 +12,39 @@ export type DownloadEvent = {
   at: string
 }
 
-export async function recordDownload(input: {
+export type DownloadRecordInput = {
   uid: string
   fileId: string
   collectionId: string
   name: string
-}): Promise<void> {
-  const event = {
-    uid: input.uid,
-    fileId: input.fileId,
-    collectionId: input.collectionId,
-    name: input.name,
-    at: FieldValue.serverTimestamp(),
-  }
+}
+
+const MAX_RECORDS_PER_BATCH = 250
+
+export async function recordDownload(input: DownloadRecordInput): Promise<void> {
+  await recordDownloads([input])
+}
+
+export async function recordDownloads(inputs: readonly DownloadRecordInput[]): Promise<void> {
+  if (inputs.length === 0) return
   const db = adminDb()
-  const userDownloads = db.collection('users').doc(input.uid).collection('drive_downloads').doc()
-  const batch = db.batch()
-  batch.set(db.collection('download_events').doc(userDownloads.id), event)
-  batch.set(userDownloads, event)
-  await batch.commit()
+  for (let offset = 0; offset < inputs.length; offset += MAX_RECORDS_PER_BATCH) {
+    const chunk = inputs.slice(offset, offset + MAX_RECORDS_PER_BATCH)
+    const batch = db.batch()
+    for (const input of chunk) {
+      const event = {
+        uid: input.uid,
+        fileId: input.fileId,
+        collectionId: input.collectionId,
+        name: input.name,
+        at: FieldValue.serverTimestamp(),
+      }
+      const userDownloads = db.collection('users').doc(input.uid).collection('drive_downloads').doc()
+      batch.set(db.collection('download_events').doc(userDownloads.id), event)
+      batch.set(userDownloads, event)
+    }
+    await batch.commit()
+  }
 }
 
 export async function listDownloadEvents(limit = 40): Promise<DownloadEvent[]> {

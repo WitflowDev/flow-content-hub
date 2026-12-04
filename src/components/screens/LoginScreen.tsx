@@ -48,10 +48,10 @@ export function LoginScreen({ initialMode = 'login' }: { initialMode?: AuthMode 
   const copy = copyFor(mode)
 
   function switchMode(next: AuthMode) {
+    if (pending) return
     setMode(next)
     setError('')
     setNotice('')
-    setPending(false)
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -94,15 +94,21 @@ export function LoginScreen({ initialMode = 'login' }: { initialMode?: AuthMode 
     }
 
     if (mode === 'signup') {
-      const result = await registerAccount({
-        companyName: String(form.get('companyName') ?? ''),
-        taxNumber: String(form.get('taxNumber') ?? ''),
-        address: String(form.get('address') ?? ''),
-        postalCode: String(form.get('postalCode') ?? ''),
-      })
-      if (result.status === 'error') {
+      try {
+        const result = await registerAccount({
+          companyName: String(form.get('companyName') ?? ''),
+          taxNumber: String(form.get('taxNumber') ?? ''),
+          address: String(form.get('address') ?? ''),
+          postalCode: String(form.get('postalCode') ?? ''),
+        })
+        if (result.status === 'error') {
+          setPending(false)
+          setError(result.message)
+          return
+        }
+      } catch (error) {
         setPending(false)
-        setError(result.message)
+        setError(messageFor(mode, error))
         return
       }
     }
@@ -169,15 +175,15 @@ export function LoginScreen({ initialMode = 'login' }: { initialMode?: AuthMode 
         <div className="login-switch">
           {mode === 'login' ? (
             <>
-              <button type="button" className="text-btn" onClick={() => switchMode('forgot')}>
+              <button type="button" className="text-btn" disabled={pending} onClick={() => switchMode('forgot')}>
                 Forgot password?
               </button>
-              <button type="button" className="text-btn" onClick={() => switchMode('signup')}>
+              <button type="button" className="text-btn" disabled={pending} onClick={() => switchMode('signup')}>
                 Create an account
               </button>
             </>
           ) : (
-            <button type="button" className="text-btn" onClick={() => switchMode('login')}>
+            <button type="button" className="text-btn" disabled={pending} onClick={() => switchMode('login')}>
               Back to log in
             </button>
           )}

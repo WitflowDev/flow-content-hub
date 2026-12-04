@@ -1,5 +1,6 @@
 'use server'
 
+import { createHash } from 'node:crypto'
 import { after } from 'next/server'
 import { FieldValue } from 'firebase-admin/firestore'
 import { isServiceRequestStatus } from '@/lib/admin/types'
@@ -11,10 +12,12 @@ import { readUserProfile } from '@/lib/firebase/profile'
 import { getSessionUser } from '@/lib/firebase/session'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob } from '@/lib/jobs/queue'
+import { reportError } from '@/lib/observe'
 import { formatPhone } from '@/lib/phone/countries'
 import { isServiceName } from '@/lib/requests/services'
 
 const MESSAGE_LIMIT = 1000
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,128}$/
 
 export async function submitServiceRequest(input: {
   service: string
@@ -22,9 +25,27 @@ export async function submitServiceRequest(input: {
   phoneIso: string
   phoneNumber: string
   assetFileId: string
+  idempotencyKey?: string
 }): Promise<{ ok: true } | { ok: false; message: string }> {
   const user = await getSessionUser()
   if (!user) return { ok: false, message: 'Sign in before sending a message.' }
+  if (!input || typeof input !== 'object') {
+    return { ok: false, message: 'That request could not be sent.' }
+  }
+  if (
+    typeof input.service !== 'string' ||
+    typeof input.message !== 'string' ||
+    typeof input.phoneIso !== 'string' ||
+    typeof input.phoneNumber !== 'string' ||
+    typeof input.assetFileId !== 'string' ||
+    (input.idempotencyKey !== undefined && typeof input.idempotencyKey !== 'string')
+  ) {
+    return { ok: false, message: 'That request could not be sent.' }
+  }
+  const rawKey = input.idempotencyKey !== undefined ? input.idempotencyKey.trim() : ''
+  if (rawKey && !IDEMPOTENCY_KEY.test(rawKey)) {
+    return { ok: false, message: 'That request could not be sent.' }
+  }
   if (!isServiceName(input.service)) return { ok: false, message: 'Choose a service.' }
   const message = input.message.trim()
   if (!message) return { ok: false, message: 'Tell us what you need.' }
@@ -36,7 +57,7 @@ export async function submitServiceRequest(input: {
   const profile = await readUserProfile(user.uid)
   const asset = await requestAsset(profile?.driveFolderId ?? '', input.assetFileId.trim())
   if (!asset.ok) return asset
-  await adminDb().collection('requests').add({
+  const docData = {
     userId: user.uid,
     email: user.email ?? profile?.email ?? '',
     name: profile?.name ?? '',
@@ -49,8 +70,21 @@ export async function submitServiceRequest(input: {
     assetFolderId: asset.folderId,
     status: 'new',
     createdAt: FieldValue.serverTimestamp(),
-  })
-  return { ok: true }
+  }
+  try {
+    const requests = adminDb().collection('requests')
+    if (rawKey) {
+      const docId = createHash('sha256').update(`${user.uid}:${rawKey}`).digest('hex').slice(0, 40)
+      await requests.doc(docId).create(docData)
+    } else {
+      await requests.add(docData)
+    }
+    return { ok: true }
+  } catch (error) {
+    if (rawKey && isAlreadyExistsError(error)) return { ok: true }
+    reportError('requests.submit', error)
+    return { ok: false, message: 'Could not send your request. Please try again.' }
+  }
 }
 
 export async function setRequestStatus(input: {
@@ -59,6 +93,9 @@ export async function setRequestStatus(input: {
 }): Promise<{ ok: true } | { ok: false; message: string }> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can update a request.' }
+  if (!input || typeof input !== 'object' || typeof input.id !== 'string' || typeof input.status !== 'string') {
+    return { ok: false, message: 'That request could not be updated.' }
+  }
   if (!isDocId(input.id) || !isServiceRequestStatus(input.status)) {
     return { ok: false, message: 'That request could not be updated.' }
   }
@@ -76,7 +113,16 @@ export async function setCollectionPublished(input: {
 }): Promise<{ ok: true } | { ok: false; message: string }> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can publish a collection.' }
-  if (!isDocId(input.accountId) || !isDriveFileId(input.folderId) || typeof input.published !== 'boolean') {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    typeof input.accountId !== 'string' ||
+    typeof input.folderId !== 'string' ||
+    typeof input.published !== 'boolean'
+  ) {
+    return { ok: false, message: 'That collection could not be updated.' }
+  }
+  if (!isDocId(input.accountId) || !isDriveFileId(input.folderId)) {
     return { ok: false, message: 'That collection could not be updated.' }
   }
 
@@ -131,4 +177,11 @@ function titleFromName(name: string): string {
 
 function isDocId(value: string): boolean {
   return /^[A-Za-z0-9]{10,128}$/.test(value)
+}
+
+function isAlreadyExistsError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const record = error as { code?: unknown; message?: unknown }
+  if (record.code === 6 || record.code === 'already-exists') return true
+  return typeof record.message === 'string' && record.message.includes('ALREADY_EXISTS')
 }

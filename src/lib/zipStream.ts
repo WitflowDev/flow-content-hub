@@ -40,11 +40,50 @@ export function createZipStream(entries: readonly ZipStreamEntry[]): ReadableStr
   let offset = ZERO_BIGINT
   const written: WrittenEntry[] = []
   let index = 0
+  let cancelled = false
+  let opening: Promise<ReadableStream<Uint8Array>> | null = null
   let prefetched: { index: number; promise: Promise<ReadableStream<Uint8Array>> } | null = null
-  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  let active: {
+    reader: ReadableStreamDefaultReader<Uint8Array>
+    nameBytes: Uint8Array
+    dosTime: number
+    dosDate: number
+    localHeaderOffset: bigint
+    useZip64Descriptor: boolean
+    crc: number
+    size: bigint
+  } | null = null
+
+  function cancelStreamPromise(promise: Promise<ReadableStream<Uint8Array>> | null): void {
+    if (!promise) return
+    promise.then((stream) => stream.cancel().catch(() => {})).catch(() => {})
+  }
+
+  async function cleanup(): Promise<void> {
+    if (active) {
+      const reader = active.reader
+      active = null
+      await reader.cancel().catch(() => {})
+      try {
+        reader.releaseLock()
+      } catch {
+        // Ignore if already released.
+      }
+    }
+    if (opening) {
+      const pendingOpen = opening
+      opening = null
+      cancelStreamPromise(pendingOpen)
+    }
+    if (prefetched) {
+      const pendingPrefetch = prefetched.promise
+      prefetched = null
+      cancelStreamPromise(pendingPrefetch)
+    }
+  }
 
   function prefetchNext(nextIndex: number) {
-    if (nextIndex >= uniqueEntries.length) return
+    if (cancelled || nextIndex >= uniqueEntries.length) return
     if (prefetched && prefetched.index === nextIndex) return
     const promise = uniqueEntries[nextIndex].open()
     promise.catch(() => {})
@@ -53,84 +92,104 @@ export function createZipStream(entries: readonly ZipStreamEntry[]): ReadableStr
 
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
+      if (cancelled) return
       try {
-        if (index >= uniqueEntries.length) {
-          emitCentralDirectory(controller, written, offset)
-          controller.close()
+        while (!cancelled) {
+          if (active === null) {
+            if (index >= uniqueEntries.length) {
+              emitCentralDirectory(controller, written, offset)
+              controller.close()
+              return
+            }
+
+            const currentIndex = index
+            const entry = uniqueEntries[currentIndex]
+            index += 1
+
+            const openPromise =
+              prefetched && prefetched.index === currentIndex ? prefetched.promise : entry.open()
+            prefetched = null
+            opening = openPromise
+            prefetchNext(index)
+
+            const stream = await openPromise
+            if (opening === openPromise) opening = null
+            if (cancelled) {
+              await stream.cancel().catch(() => {})
+              await cleanup()
+              return
+            }
+
+            const nameBytes = encoder.encode(entry.name)
+            const { dosTime, dosDate } = toDosDateTime(entry.modifiedAt ?? new Date())
+            const useZip64Descriptor =
+              typeof entry.expectedSize === 'number' &&
+              Number.isFinite(entry.expectedSize) &&
+              BigInt(Math.floor(entry.expectedSize)) >= UINT32_MAX
+
+            const localHeaderOffset = offset
+            const localHeader = buildLocalFileHeader(nameBytes, dosTime, dosDate, useZip64Descriptor)
+            controller.enqueue(localHeader)
+            offset += BigInt(localHeader.byteLength)
+
+            const reader = stream.getReader()
+            active = {
+              reader,
+              nameBytes,
+              dosTime,
+              dosDate,
+              localHeaderOffset,
+              useZip64Descriptor,
+              crc: 0xffffffff,
+              size: ZERO_BIGINT,
+            }
+            if (controller.desiredSize !== null && controller.desiredSize <= 0) return
+          }
+
+          const current = active
+          const { done, value } = await current.reader.read()
+          if (cancelled || active !== current) return
+
+          if (done) {
+            active = null
+            try {
+              current.reader.releaseLock()
+            } catch {
+              // Ignore if already released.
+            }
+            const finalCrc = (current.crc ^ 0xffffffff) >>> 0
+            const descriptor = buildDataDescriptor(finalCrc, current.size, current.useZip64Descriptor)
+            controller.enqueue(descriptor)
+            offset += BigInt(descriptor.byteLength)
+
+            written.push({
+              nameBytes: current.nameBytes,
+              dosTime: current.dosTime,
+              dosDate: current.dosDate,
+              crc32: finalCrc,
+              size: current.size,
+              localHeaderOffset: current.localHeaderOffset,
+              usedZip64DataDescriptor: current.useZip64Descriptor,
+            })
+            if (controller.desiredSize !== null && controller.desiredSize <= 0) return
+            continue
+          }
+
+          if (!value || value.byteLength === 0) continue
+          current.crc = updateCrc32(current.crc, value)
+          current.size += BigInt(value.byteLength)
+          controller.enqueue(value)
+          offset += BigInt(value.byteLength)
           return
         }
-
-        const currentIndex = index
-        const entry = uniqueEntries[currentIndex]
-        index += 1
-
-        const openPromise =
-          prefetched && prefetched.index === currentIndex ? prefetched.promise : entry.open()
-        prefetched = null
-        prefetchNext(index)
-
-        const stream = await openPromise
-        const nameBytes = encoder.encode(entry.name)
-        const { dosTime, dosDate } = toDosDateTime(entry.modifiedAt ?? new Date())
-        const useZip64Descriptor =
-          typeof entry.expectedSize === 'number' &&
-          Number.isFinite(entry.expectedSize) &&
-          BigInt(Math.floor(entry.expectedSize)) >= UINT32_MAX
-
-        const localHeaderOffset = offset
-        const localHeader = buildLocalFileHeader(nameBytes, dosTime, dosDate, useZip64Descriptor)
-        controller.enqueue(localHeader)
-        offset += BigInt(localHeader.byteLength)
-
-        let crc = 0xffffffff
-        let size = ZERO_BIGINT
-        const reader = stream.getReader()
-        activeReader = reader
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            if (!value || value.byteLength === 0) continue
-            crc = updateCrc32(crc, value)
-            size += BigInt(value.byteLength)
-            controller.enqueue(value)
-            offset += BigInt(value.byteLength)
-          }
-        } finally {
-          activeReader = null
-          reader.releaseLock()
-        }
-
-        const finalCrc = (crc ^ 0xffffffff) >>> 0
-        const descriptor = buildDataDescriptor(finalCrc, size, useZip64Descriptor)
-        controller.enqueue(descriptor)
-        offset += BigInt(descriptor.byteLength)
-
-        written.push({
-          nameBytes,
-          dosTime,
-          dosDate,
-          crc32: finalCrc,
-          size,
-          localHeaderOffset,
-          usedZip64DataDescriptor: useZip64Descriptor,
-        })
       } catch (error) {
-        controller.error(error)
+        await cleanup()
+        if (!cancelled) controller.error(error)
       }
     },
     async cancel() {
-      if (activeReader) {
-        await activeReader.cancel().catch(() => {})
-        activeReader = null
-      }
-      if (prefetched) {
-        const pending = prefetched.promise
-        prefetched = null
-        pending
-          .then((stream) => stream.cancel().catch(() => {}))
-          .catch(() => {})
-      }
+      cancelled = true
+      await cleanup()
     },
   })
 }

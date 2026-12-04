@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { recordDownload } from '@/lib/admin/downloads'
+import { recordDownloads } from '@/lib/admin/downloads'
 import { prepareClientZipEntries } from '@/lib/drive/client'
 import { isDriveFileId } from '@/lib/drive/ids'
 import { filterVisibleFileIds } from '@/lib/drive/library'
@@ -68,9 +68,11 @@ export async function POST(request: Request) {
       name: entry.name,
     }))
     after(async () => {
-      await Promise.all(
-        recorded.map((item) => recordDownload(item).catch((error: unknown) => reportError('downloads.record', error))),
-      )
+      try {
+        await recordDownloads(recorded)
+      } catch (error: unknown) {
+        reportError('downloads.record', error)
+      }
     })
   }
 

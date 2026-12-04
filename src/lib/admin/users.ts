@@ -5,6 +5,7 @@ import type { AppRole } from '@/lib/auth'
 import { parseRole } from '@/lib/auth'
 import { parseInterfaceTheme, readFlowLogo, readInterfaceTheme, type FlowLogo, type InterfaceTheme } from '@/lib/interface-theme'
 import type { AdminUser } from '@/lib/admin/types'
+import { ADMIN_USER_PAGE_SIZE, mapAdminUser } from '@/lib/admin/user-map'
 import { requireAdmin } from '@/lib/auth/admin'
 import { companyFolderName, createClientDriveFolder, ownerAccessConfigured, trashOwnedItem } from '@/lib/drive/owner'
 import { adminAuth, adminDb } from '@/lib/firebase/admin'
@@ -35,7 +36,6 @@ type SavedUser = {
 type Result = { ok: true; id?: string } | { ok: false; message: string }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const USER_PAGE_SIZE = 5
 const ADMIN_GUARD_COL = 'system'
 const ADMIN_GUARD_DOC = 'admin_guard'
 
@@ -49,14 +49,14 @@ export async function loadAdminUsersPage(page: number): Promise<
   }
   const query = adminDb().collection('users').orderBy('email')
   const total = (await query.count().get()).data().count
-  const pageCount = Math.max(1, Math.ceil(total / USER_PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(total / ADMIN_USER_PAGE_SIZE))
   const safePage = Math.min(page, pageCount)
-  const snap = await query.offset((safePage - 1) * USER_PAGE_SIZE).limit(USER_PAGE_SIZE).get()
+  const snap = await query.offset((safePage - 1) * ADMIN_USER_PAGE_SIZE).limit(ADMIN_USER_PAGE_SIZE).get()
   return {
     ok: true,
     page: safePage,
     pageCount,
-    users: snap.docs.map((item) => mapListedUser(item.id, item.data())),
+    users: snap.docs.map((item) => mapAdminUser(item.id, item.data())),
   }
 }
 
@@ -330,28 +330,6 @@ function authFailure(error: unknown, fallback: string): string {
 function authCode(error: unknown): string {
   if (!error || typeof error !== 'object' || !('code' in error)) return ''
   return typeof error.code === 'string' ? error.code : ''
-}
-
-function mapListedUser(id: string, data: Record<string, unknown>): AdminUser {
-  const driveFolderId = data.driveFolderId
-  const interfaceTheme = parseInterfaceTheme(data.interfaceTheme)
-  return {
-    id,
-    email: textValue(data.email),
-    name: textValue(data.name),
-    companyName: textValue(data.companyName),
-    role: parseRole(data.role),
-    hasFolder: typeof driveFolderId === 'string' && driveFolderId.length > 0,
-    interfaceTheme,
-    flowLogo: readFlowLogo(data.flowLogo),
-    logoFileId: textValue(data.logoFileId) || null,
-    bannerFileId: textValue(data.bannerFileId) || null,
-    themeColors: readStoredPalette(data.themeColors, interfaceTheme),
-  }
-}
-
-function textValue(value: unknown): string {
-  return typeof value === 'string' ? value : ''
 }
 
 function isDocId(value: unknown): value is string {

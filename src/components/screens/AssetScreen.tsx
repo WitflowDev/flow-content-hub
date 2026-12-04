@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useParams } from 'next/navigation'
 import { Icon } from '@/components/icons'
@@ -65,30 +65,49 @@ function AssetNotes({ item, tags }: { item: { collection: string; description: s
   )
 }
 
+function nextRequestKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`
+}
+
 function PhotoRequest({ assetFileId, toast }: { assetFileId: string; toast: (message: string, tone?: 'success') => void }) {
   const [message, setMessage] = useState('')
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
+  const sendingRef = useRef(false)
+  const requestKeyRef = useRef('')
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (sending) return
+    if (sendingRef.current || sending) return
+    sendingRef.current = true
     setSending(true)
-    const result = await submitServiceRequest({
-      service: 'Something else',
-      message,
-      phoneIso: 'PT',
-      phoneNumber: '',
-      assetFileId,
-    })
-    setSending(false)
-    if (!result.ok) {
-      toast(result.message)
-      return
+    if (!requestKeyRef.current) requestKeyRef.current = nextRequestKey()
+    try {
+      const result = await submitServiceRequest({
+        service: 'Something else',
+        message,
+        phoneIso: 'PT',
+        phoneNumber: '',
+        assetFileId,
+        idempotencyKey: requestKeyRef.current,
+      })
+      if (!result.ok) {
+        toast(result.message)
+        return
+      }
+      requestKeyRef.current = ''
+      setMessage('')
+      setSent(true)
+      toast('Request sent', 'success')
+    } catch {
+      toast('Could not send your request. Check your connection and try again.')
+    } finally {
+      sendingRef.current = false
+      setSending(false)
     }
-    setMessage('')
-    setSent(true)
-    toast('Request sent', 'success')
   }
 
   return (
@@ -100,6 +119,7 @@ function PhotoRequest({ assetFileId, toast }: { assetFileId: string; toast: (mes
         maxLength={1000}
         placeholder="A poster, a cover, a print, or anything else you have in mind."
         onChange={(event) => {
+          requestKeyRef.current = ''
           setSent(false)
           setMessage(event.target.value)
         }}

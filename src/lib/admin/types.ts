@@ -6,6 +6,7 @@ export type AdminAccount = {
   label: string
   hasFolder: boolean
   role: 'client' | 'admin'
+  preparing?: boolean
 }
 
 export type AdminUser = {

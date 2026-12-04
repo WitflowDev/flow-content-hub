@@ -255,6 +255,7 @@ export async function prepareClientZipEntries(
   fileIds: readonly string[],
 ): Promise<VerifiedZipSource[]> {
   const uniqueIds = [...new Set(fileIds.filter((id) => isDriveFileId(id)))]
+  const parentCache: ParentLookupCache = new Map()
   const results = new Array<VerifiedZipSource | null>(uniqueIds.length).fill(null)
   let nextIndex = 0
   const workers = Array.from({ length: Math.min(6, uniqueIds.length) }, async () => {
@@ -264,7 +265,7 @@ export async function prepareClientZipEntries(
       const fileId = uniqueIds[current]
       if (!fileId) continue
       try {
-        const meta = await requireMediaFile(folderId, fileId)
+        const meta = await requireMediaFile(folderId, fileId, parentCache)
         const expectedSize = meta.size ? Number(meta.size) : undefined
         const modifiedAt = meta.modifiedTime ? new Date(meta.modifiedTime) : undefined
         const collectionId = (meta.parents ?? []).find((parentId) => parentId !== folderId) ?? ''
@@ -440,34 +441,46 @@ function sizedThumbnailUrl(link: string, size: number): string | null {
   return `${link}=s${size}`
 }
 
-async function requireMediaFile(folderId: string, fileId: string): Promise<DriveFileResource> {
+type ParentLookupCache = Map<string, Promise<DriveFileResource>>
+
+async function requireMediaFile(
+  folderId: string,
+  fileId: string,
+  parentCache?: ParentLookupCache,
+): Promise<DriveFileResource> {
   if (!isDriveFileId(fileId) || !isDriveFileId(folderId)) throw new Error('That file is not available.')
   const key = `${folderId}:${fileId}`
   const cached = mediaAccess.get(key)
   if (cached && cached.expires > Date.now()) return cached.meta
   if (cached) mediaAccess.delete(key)
 
-  const inflight = mediaAccessInflight.get(key)
-  if (inflight) return inflight
+  if (!parentCache) {
+    const inflight = mediaAccessInflight.get(key)
+    if (inflight) return inflight
+  }
 
-  const pending = loadMediaFile(folderId, fileId)
+  const pending = loadMediaFile(folderId, fileId, parentCache)
     .then((meta) => {
       rememberMediaAccess(key, meta)
       return meta
     })
     .finally(() => {
-      mediaAccessInflight.delete(key)
+      if (!parentCache) mediaAccessInflight.delete(key)
     })
-  mediaAccessInflight.set(key, pending)
+  if (!parentCache) mediaAccessInflight.set(key, pending)
   return pending
 }
 
-async function loadMediaFile(folderId: string, fileId: string): Promise<DriveFileResource> {
+async function loadMediaFile(
+  folderId: string,
+  fileId: string,
+  parentCache?: ParentLookupCache,
+): Promise<DriveFileResource> {
   const meta = await getFile(fileId, FILE_FIELDS)
   if (!meta.id || !meta.mimeType || meta.trashed || meta.mimeType === FOLDER_MIME || !isMediaMime(meta.mimeType)) {
     throw new Error('That file is not available.')
   }
-  const inside = await fileIsInside(meta, folderId)
+  const inside = await fileIsInside(meta, folderId, parentCache)
   if (!inside) throw new Error('That file is not available.')
   return meta
 }
@@ -489,7 +502,23 @@ function rememberMediaAccess(key: string, meta: DriveFileResource) {
   mediaAccess.set(key, { expires: Date.now() + MEDIA_ACCESS_TTL_MS, meta })
 }
 
-async function fileIsInside(file: DriveFileResource, rootId: string): Promise<boolean> {
+async function getParentMeta(parentId: string, parentCache?: ParentLookupCache): Promise<DriveFileResource> {
+  if (!parentCache) return getFile(parentId, 'id,parents,trashed')
+  const cached = parentCache.get(parentId)
+  if (cached) return cached
+  const pending = getFile(parentId, 'id,parents,trashed').catch((error) => {
+    parentCache.delete(parentId)
+    throw error
+  })
+  parentCache.set(parentId, pending)
+  return pending
+}
+
+async function fileIsInside(
+  file: DriveFileResource,
+  rootId: string,
+  parentCache?: ParentLookupCache,
+): Promise<boolean> {
   const seen = new Set<string>()
   let pending = file.parents ?? []
   for (let depth = 0; depth < 4 && pending.length > 0; depth += 1) {
@@ -500,7 +529,7 @@ async function fileIsInside(file: DriveFileResource, rootId: string): Promise<bo
       return true
     })
     if (ids.length === 0) return false
-    const parents = await Promise.all(ids.map((parentId) => getFile(parentId, 'id,parents,trashed')))
+    const parents = await Promise.all(ids.map((parentId) => getParentMeta(parentId, parentCache)))
     const liveParents = parents.filter((parent) => !parent.trashed)
     pending = liveParents.flatMap((parent) => parent.parents ?? [])
   }

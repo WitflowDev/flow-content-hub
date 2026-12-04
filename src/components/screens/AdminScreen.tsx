@@ -15,7 +15,7 @@ import { deleteAdminCollection, finishUploadBatch, nextStandardNames, saveCollec
 import { setCollectionPublished, setRequestStatus } from '@/lib/admin/actions'
 import { contentDayPlans, formatContentDay, parseDateKey, type ContentDayRequest } from '@/lib/content-day'
 import type { DownloadEvent } from '@/lib/admin/downloads'
-import type { AdminAccount, AdminCollectionRow, ServiceRequestRow, ServiceRequestStatus } from '@/lib/admin/types'
+import type { AdminAccount, AdminCollectionRow, AdminUser, ServiceRequestRow, ServiceRequestStatus } from '@/lib/admin/types'
 import type { MetricReading } from '@/lib/observe'
 import { isServiceRequestStatus } from '@/lib/admin/types'
 import { sendPromotion } from '@/lib/notifications/actions'
@@ -60,6 +60,8 @@ export function AdminScreen({
   accounts,
   collections,
   requests,
+  initialUsers,
+  initialUserPageCount,
   contentDays,
   downloads,
   metrics,
@@ -71,6 +73,8 @@ export function AdminScreen({
   accounts: AdminAccount[]
   collections: AdminCollectionRow[]
   requests: ServiceRequestRow[]
+  initialUsers?: AdminUser[]
+  initialUserPageCount?: number
   contentDays: ContentDayRequest[]
   downloads: DownloadEvent[]
   metrics: MetricReading[]
@@ -90,6 +94,8 @@ export function AdminScreen({
   const visibleCollections = showAll ? clientCollections : clientCollections.slice(0, PREVIEW_COUNT)
   const visibleRequests = requestFilter === 'all' ? requests : requests.filter((request) => request.status === requestFilter)
   const clients = accounts.filter((account) => account.role === 'client')
+  const preparingClients = clients.filter((account) => account.preparing)
+  const selectedPreparing = clientId !== 'all' && preparingClients.some((account) => account.id === clientId)
 
   async function onStatus(id: string, status: string) {
     if (!isServiceRequestStatus(status) || savingRequests.has(id)) return
@@ -251,6 +257,13 @@ export function AdminScreen({
               ) : null}
             </div>
           </div>
+          {preparingClients.length > 0 && (clientId === 'all' || selectedPreparing) ? (
+            <p className="admin-empty">
+              {selectedPreparing
+                ? 'This client library is preparing in the background. Refresh in a moment.'
+                : `${preparingClients.length} client ${preparingClients.length === 1 ? 'library is' : 'libraries are'} preparing in the background.`}
+            </p>
+          ) : null}
           {visibleCollections.length === 0 ? (
             <p className="admin-empty">{clientId === 'all' ? 'No collections in client folders yet.' : 'No collections for this client.'}</p>
           ) : null}
@@ -346,7 +359,7 @@ export function AdminScreen({
           ))}
         </section>
       </div>
-      <AdminUsers />
+      <AdminUsers initialUsers={initialUsers} initialPageCount={initialUserPageCount} />
       </>
       )}
       {uploadOpen ? (

@@ -38,14 +38,21 @@ const EMPTY_DRAFT: Draft = {
   themeColors: defaultPalette('studio'),
 }
 
-export function AdminUsers() {
+export function AdminUsers({
+  initialUsers,
+  initialPageCount,
+}: {
+  initialUsers?: AdminUser[]
+  initialPageCount?: number
+} = {}) {
   const { toast } = useApp()
   const router = useRouter()
   const session = useSession()
-  const [users, setUsers] = useState<AdminUser[]>([])
+  const hasInitial = initialUsers !== undefined
+  const [users, setUsers] = useState<AdminUser[]>(initialUsers ?? [])
   const [page, setPage] = useState(1)
-  const [pageCount, setPageCount] = useState(1)
-  const [loading, setLoading] = useState(true)
+  const [pageCount, setPageCount] = useState(initialPageCount ?? 1)
+  const [loading, setLoading] = useState(!hasInitial)
   const [version, setVersion] = useState(0)
   const [editor, setEditor] = useState<Editor>({ mode: 'closed' })
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
@@ -65,6 +72,7 @@ export function AdminUsers() {
   logoPreviewRef.current = logoPreview
   const bannerPreviewRef = useRef(bannerPreview)
   bannerPreviewRef.current = bannerPreview
+  const skipInitialLoadRef = useRef(hasInitial)
 
   useEffect(() => {
     return () => {
@@ -105,19 +113,37 @@ export function AdminUsers() {
   }, [logoSrc, draft.interfaceTheme])
 
   useEffect(() => {
+    if (!initialUsers || page !== 1) return
+    setUsers(initialUsers)
+    if (initialPageCount !== undefined) setPageCount(initialPageCount)
+    setLoading(false)
+  }, [initialUsers, initialPageCount, page])
+
+  useEffect(() => {
+    if (skipInitialLoadRef.current && page === 1 && version === 0) {
+      skipInitialLoadRef.current = false
+      return
+    }
+    skipInitialLoadRef.current = false
     let live = true
     setLoading(true)
-    void loadAdminUsersPage(page).then((result) => {
-      if (!live) return
-      setLoading(false)
-      if (!result.ok) {
-        toast(result.message)
-        return
-      }
-      setUsers(result.users)
-      setPageCount(result.pageCount)
-      if (result.page !== page) setPage(result.page)
-    })
+    void loadAdminUsersPage(page)
+      .then((result) => {
+        if (!live) return
+        setLoading(false)
+        if (!result.ok) {
+          toast(result.message)
+          return
+        }
+        setUsers(result.users)
+        setPageCount(result.pageCount)
+        if (result.page !== page) setPage(result.page)
+      })
+      .catch(() => {
+        if (!live) return
+        setLoading(false)
+        toast('Could not load accounts.')
+      })
     return () => {
       live = false
     }
@@ -197,89 +223,126 @@ export function AdminUsers() {
     if (busy) return
     setBusy(true)
     const editingId = editor.mode === 'edit' ? editor.id : ''
-    const result =
-      editor.mode === 'edit'
-        ? await updateAdminUser({ id: editor.id, ...draft })
-        : await createAdminUser(draft)
-    if (!result.ok) {
-      setBusy(false)
-      toast(result.message)
-      return
-    }
-    const accountId = result.id || editingId
-    let mediaError = ''
-    if (logoFile && accountId) {
-      const body = new FormData()
-      body.set('userId', accountId)
-      body.set('logo', logoFile)
-      const uploaded = await saveClientLogo(body)
-      if (!uploaded.ok) mediaError = uploaded.message
-    }
-    if (bannerFile && accountId && draft.interfaceTheme === 'showroom') {
-      const body = new FormData()
-      body.set('userId', accountId)
-      body.set('banner', bannerFile)
-      const uploaded = await saveClientBanner(body)
-      if (!uploaded.ok) mediaError = mediaError || uploaded.message
-    }
-    setBusy(false)
-    if (mediaError) {
-      toast(`Account saved, but brand upload failed: ${mediaError}`)
-    } else {
-      toast(editor.mode === 'edit' ? 'Account updated' : 'Account created', 'success')
-    }
     const created = editor.mode === 'create'
-    closeEditor()
-    reload(created ? 1 : page)
-    router.refresh()
+    try {
+      const result =
+        editor.mode === 'edit'
+          ? await updateAdminUser({ id: editor.id, ...draft })
+          : await createAdminUser(draft)
+      if (!result.ok) {
+        toast(result.message)
+        return
+      }
+      const accountId = result.id || editingId
+      let mediaError = ''
+      if (logoFile && accountId) {
+        const body = new FormData()
+        body.set('userId', accountId)
+        body.set('logo', logoFile)
+        const uploaded = await saveClientLogo(body)
+        if (!uploaded.ok) mediaError = uploaded.message
+      }
+      if (bannerFile && accountId && draft.interfaceTheme === 'showroom') {
+        const body = new FormData()
+        body.set('userId', accountId)
+        body.set('banner', bannerFile)
+        const uploaded = await saveClientBanner(body)
+        if (!uploaded.ok) mediaError = mediaError || uploaded.message
+      }
+      if (mediaError) {
+        toast(`Account saved, but brand upload failed: ${mediaError}`)
+      } else {
+        toast(created ? 'Account created' : 'Account updated', 'success')
+      }
+      closeEditor()
+      const targetPage = created ? 1 : page
+      if (hasInitial && targetPage === 1) {
+        setPage(1)
+      } else {
+        reload(targetPage)
+      }
+      router.refresh()
+    } catch {
+      toast('The account could not be saved.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function onRemoveLogo() {
     if (busy || editor.mode !== 'edit') return
     setBusy(true)
-    const result = await clearClientLogo(editor.id)
-    setBusy(false)
-    if (!result.ok) {
-      toast(result.message)
-      return
+    try {
+      const result = await clearClientLogo(editor.id)
+      if (!result.ok) {
+        toast(result.message)
+        return
+      }
+      setExistingLogo('')
+      chooseLogo(null)
+      toast('Logo removed', 'success')
+      if (editor.id === session.id) {
+        if (!(hasInitial && page === 1)) reload(page)
+        router.refresh()
+      } else {
+        reload(page)
+      }
+    } catch {
+      toast('The logo could not be removed.')
+    } finally {
+      setBusy(false)
     }
-    setExistingLogo('')
-    chooseLogo(null)
-    toast('Logo removed', 'success')
-    if (editor.id === session.id) router.refresh()
-    reload(page)
   }
 
   async function onRemoveBanner() {
     if (busy || editor.mode !== 'edit') return
     setBusy(true)
-    const result = await clearClientBanner(editor.id)
-    setBusy(false)
-    if (!result.ok) {
-      toast(result.message)
-      return
+    try {
+      const result = await clearClientBanner(editor.id)
+      if (!result.ok) {
+        toast(result.message)
+        return
+      }
+      setExistingBanner('')
+      chooseBanner(null)
+      toast('Banner removed', 'success')
+      if (editor.id === session.id) {
+        if (!(hasInitial && page === 1)) reload(page)
+        router.refresh()
+      } else {
+        reload(page)
+      }
+    } catch {
+      toast('The banner could not be removed.')
+    } finally {
+      setBusy(false)
     }
-    setExistingBanner('')
-    chooseBanner(null)
-    toast('Banner removed', 'success')
-    if (editor.id === session.id) router.refresh()
-    reload(page)
   }
 
   async function onDelete(id: string) {
     if (busy) return
     setBusy(true)
-    const result = await deleteAdminUser(id)
-    setBusy(false)
-    setPendingDelete('')
-    if (!result.ok) {
-      toast(result.message)
-      return
+    try {
+      const result = await deleteAdminUser(id)
+      setPendingDelete('')
+      if (!result.ok) {
+        toast(result.message)
+        return
+      }
+      if (editor.mode === 'edit' && editor.id === id) closeEditor()
+      toast('Account deleted', 'success')
+      const targetPage = users.length === 1 && page > 1 ? page - 1 : page
+      if (hasInitial && targetPage === 1) {
+        setPage(1)
+      } else {
+        reload(targetPage)
+      }
+      router.refresh()
+    } catch {
+      toast('The account could not be deleted.')
+    } finally {
+      setBusy(false)
     }
-    if (editor.mode === 'edit' && editor.id === id) closeEditor()
-    toast('Account deleted', 'success')
-    reload(users.length === 1 && page > 1 ? page - 1 : page)
-    router.refresh()
   }
 
   return (

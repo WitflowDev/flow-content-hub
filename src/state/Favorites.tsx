@@ -4,6 +4,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import { toggleFavorite } from '@/lib/favorites/actions'
 import { useApp } from '@/state/AppState'
+import {
+  applyOptimisticToggle,
+  reconcileFavoriteRollback,
+  reconcileFavoriteSuccess,
+} from '@/state/favorites-reconcile'
 
 type FavoritesValue = {
   ids: string[]
@@ -19,30 +24,47 @@ export function FavoritesProvider({ fileIds, children }: { fileIds: string[]; ch
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set())
   const pendingRef = useRef<Set<string>>(new Set())
   const idsRef = useRef<string[]>(fileIds)
+  const sequenceRef = useRef(0)
+  const fileSeqRef = useRef<Map<string, number>>(new Map())
   idsRef.current = ids
 
   useEffect(() => {
-    setIds(fileIds)
+    if (pendingRef.current.size === 0) setIds(fileIds)
   }, [fileIds])
 
   const toggle = useCallback(
     (fileId: string) => {
       if (pendingRef.current.has(fileId)) return
       const had = idsRef.current.includes(fileId)
+      const opSeq = ++sequenceRef.current
+      fileSeqRef.current.set(fileId, opSeq)
       pendingRef.current.add(fileId)
       setPendingIds(new Set(pendingRef.current))
-      setIds((current) => (had ? current.filter((id) => id !== fileId) : current.includes(fileId) ? current : [...current, fileId]))
+      setIds((current) => applyOptimisticToggle(current, fileId, had))
       void toggleFavorite(fileId)
         .then((result) => {
           if (!result.ok) {
-            setIds((current) => (had ? (current.includes(fileId) ? current : [...current, fileId]) : current.filter((id) => id !== fileId)))
+            setIds((current) =>
+              reconcileFavoriteRollback(current, fileId, had, opSeq, fileSeqRef.current.get(fileId)),
+            )
             toast(result.message)
             return
           }
-          setIds(result.fileIds)
+          setIds((current) =>
+            reconcileFavoriteSuccess(
+              current,
+              fileId,
+              result.fileIds,
+              opSeq,
+              sequenceRef.current,
+              fileSeqRef.current.get(fileId),
+            ),
+          )
         })
         .catch(() => {
-          setIds((current) => (had ? (current.includes(fileId) ? current : [...current, fileId]) : current.filter((id) => id !== fileId)))
+          setIds((current) =>
+            reconcileFavoriteRollback(current, fileId, had, opSeq, fileSeqRef.current.get(fileId)),
+          )
           toast('Favorites could not be updated.')
         })
         .finally(() => {

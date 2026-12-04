@@ -74,17 +74,25 @@ async function servePrefix(
   const end = Math.min(requestedEnd, prefix.total - 1)
   if (end < start) return null
   if (end < prefix.bytes.length) return prefixResponse(prefix, start, end, null, range !== null)
+  if (range !== null) {
+    return prefixResponse(prefix, start, prefix.bytes.length - 1, null, true)
+  }
 
   const tailEnd = end >= prefix.total - 1 ? '' : String(end)
-  const tail = await openClientVideo(folderId, fileId, `bytes=${prefix.bytes.length}-${tailEnd}`)
-  return prefixResponse(prefix, start, end, tail.body, range !== null)
+  return prefixResponse(
+    prefix,
+    start,
+    end,
+    async () => (await openClientVideo(folderId, fileId, `bytes=${prefix.bytes.length}-${tailEnd}`)).body,
+    false,
+  )
 }
 
 function prefixResponse(
   prefix: DecodedPrefix,
   start: number,
   end: number,
-  tail: ReadableStream<Uint8Array> | null,
+  openTail: (() => Promise<ReadableStream<Uint8Array>>) | null,
   partial: boolean,
 ): Response {
   const head = prefix.bytes.subarray(start, Math.min(end + 1, prefix.bytes.length))
@@ -92,15 +100,18 @@ function prefixResponse(
     'Content-Type': prefix.mimeType,
     'Content-Disposition': contentDisposition(prefix.name, true),
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'private, max-age=86400',
+    'Cache-Control': 'private, no-store',
     'Content-Length': String(end - start + 1),
   })
   if (partial) headers.set('Content-Range', `bytes ${start}-${end}/${prefix.total}`)
-  return new Response(concat(head, tail), { status: partial ? 206 : 200, headers })
+  return new Response(concat(head, openTail), { status: partial ? 206 : 200, headers })
 }
 
-function concat(head: Uint8Array, tail: ReadableStream<Uint8Array> | null): ReadableStream<Uint8Array> {
-  if (!tail) {
+function concat(
+  head: Uint8Array,
+  openTail: (() => Promise<ReadableStream<Uint8Array>>) | null,
+): ReadableStream<Uint8Array> {
+  if (!openTail) {
     return new ReadableStream({
       start(controller) {
         controller.enqueue(head)
@@ -108,18 +119,33 @@ function concat(head: Uint8Array, tail: ReadableStream<Uint8Array> | null): Read
       },
     })
   }
-  const rest = tail
   let sentHead = false
+  let cancelled = false
+  let opening: Promise<ReadableStream<Uint8Array>> | null = null
+  let tail: ReadableStream<Uint8Array> | null = null
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   return new ReadableStream({
     async pull(controller) {
+      if (cancelled) return
       if (!sentHead) {
         sentHead = true
         controller.enqueue(head)
         return
       }
-      if (!reader) reader = rest.getReader()
+      if (!reader) {
+        if (!tail) {
+          opening = openTail()
+          tail = await opening
+          opening = null
+          if (cancelled) {
+            await tail.cancel().catch(() => {})
+            return
+          }
+        }
+        reader = tail.getReader()
+      }
       const { done, value } = await reader.read()
+      if (cancelled) return
       if (done) {
         reader.releaseLock()
         reader = null
@@ -129,12 +155,19 @@ function concat(head: Uint8Array, tail: ReadableStream<Uint8Array> | null): Read
       if (value) controller.enqueue(value)
     },
     async cancel() {
+      cancelled = true
       if (reader) {
         await reader.cancel().catch(() => {})
-        reader.releaseLock()
+        try {
+          reader.releaseLock()
+        } catch {
+          // Ignore if already released.
+        }
         reader = null
-      } else {
-        await rest.cancel().catch(() => {})
+      } else if (tail) {
+        await tail.cancel().catch(() => {})
+      } else if (opening) {
+        opening.then((stream) => stream.cancel().catch(() => {})).catch(() => {})
       }
     },
   })

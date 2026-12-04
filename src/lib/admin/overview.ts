@@ -1,11 +1,11 @@
 import 'server-only'
 import { after } from 'next/server'
 import type { Timestamp } from 'firebase-admin/firestore'
-import { formatVariantId } from '@/data/exports'
-import type { AdminAccount, AdminCollectionRow, ServiceRequestRow, ServiceRequestStatus } from '@/lib/admin/types'
+import type { AdminAccount, AdminCollectionRow, AdminUser, ServiceRequestRow, ServiceRequestStatus } from '@/lib/admin/types'
 import { isServiceRequestStatus } from '@/lib/admin/types'
+import { ADMIN_USER_PAGE_SIZE, mapAdminUser } from '@/lib/admin/user-map'
 import { parseRole } from '@/lib/auth'
-import { isDriveFileId, listClientFolder, type DrivePlacedFile } from '@/lib/drive/client'
+import { isDriveFileId } from '@/lib/drive/client'
 import { readCollectionRecords } from '@/lib/drive/publish'
 import { adminDb } from '@/lib/firebase/admin'
 import { drainJob } from '@/lib/jobs/loop'
@@ -13,7 +13,8 @@ import { enqueueJob } from '@/lib/jobs/queue'
 import { readLibraryIndex, type StoredLibrary } from '@/lib/library-index/store'
 import { reportError } from '@/lib/observe'
 
-const DRIVE_FALLBACK_CONCURRENCY = 4
+const INDEX_READ_CONCURRENCY = 6
+const BACKGROUND_SYNC_CONCURRENCY = 3
 
 export type AdminOverview = {
   clientCount: number
@@ -23,6 +24,8 @@ export type AdminOverview = {
   accounts: AdminAccount[]
   collections: AdminCollectionRow[]
   requests: ServiceRequestRow[]
+  initialUsers: AdminUser[]
+  initialUserPageCount: number
 }
 
 export async function loadAdminOverview(): Promise<AdminOverview> {
@@ -50,51 +53,27 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
     }
   })
 
+  const initialUsers = users.docs
+    .slice(0, ADMIN_USER_PAGE_SIZE)
+    .map((item) => mapAdminUser(item.id, item.data()))
+  const initialUserPageCount = Math.max(1, Math.ceil(users.docs.length / ADMIN_USER_PAGE_SIZE))
+
   const clientsWithFolders = accounts.filter((account) => account.role === 'client' && account.hasFolder)
-  const indexedReads = await Promise.all(
-    clientsWithFolders.map(async (account) => ({
-      account,
-      indexed: await readLibraryIndex(account.driveFolderId).catch(() => null),
-    })),
-  )
+  const indexedReads = await mapWithConcurrency(clientsWithFolders, INDEX_READ_CONCURRENCY, async (account) => ({
+    account,
+    indexed: await readLibraryIndex(account.driveFolderId).catch(() => null),
+  }))
 
   const missingIndex = indexedReads.filter((entry) => entry.indexed === null)
-  const fallbackListed = new Map<string, Awaited<ReturnType<typeof listClientFolder>> | null>()
+  const preparingIds = new Set(missingIndex.map((entry) => entry.account.id))
   if (missingIndex.length > 0) {
-    let cursor = 0
-    const workers = Array.from({ length: Math.min(DRIVE_FALLBACK_CONCURRENCY, missingIndex.length) }, async () => {
-      while (cursor < missingIndex.length) {
-        const current = cursor
-        cursor += 1
-        const target = missingIndex[current]
-        if (!target) continue
-        try {
-          const listed = await listClientFolder(target.account.driveFolderId)
-          fallbackListed.set(target.account.id, listed)
-          const jobId = await enqueueJob({
-            kind: 'sync-library',
-            folderId: target.account.driveFolderId,
-            uid: target.account.id,
-          })
-          scheduleDrain(jobId)
-        } catch (error) {
-          reportError('drive.list', error instanceof Error ? error : 'A client folder could not be listed.')
-          fallbackListed.set(target.account.id, null)
-        }
-      }
-    })
-    await Promise.all(workers)
+    scheduleMissingSync(missingIndex.map((entry) => ({ uid: entry.account.id, folderId: entry.account.driveFolderId })))
   }
 
   const allCollectionIds: string[] = []
   for (const entry of indexedReads) {
     if (entry.indexed) {
       for (const col of entry.indexed.snapshot.collections) allCollectionIds.push(col.slug)
-    } else {
-      const listed = fallbackListed.get(entry.account.id)
-      if (listed) {
-        for (const col of listed.collections) allCollectionIds.push(col.id)
-      }
     }
   }
   const records = await readCollectionRecords(allCollectionIds)
@@ -104,45 +83,11 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const collections: AdminCollectionRow[] = []
 
   for (const entry of indexedReads) {
-    if (entry.indexed) {
-      const summary = summarizeIndexed(entry.account, entry.indexed, records)
-      publishedAssets += summary.publishedAssets
-      draftCollections += summary.draftCollections
-      collections.push(...summary.collections)
-      continue
-    }
-
-    const listed = fallbackListed.get(entry.account.id)
-    if (!listed) continue
-    const draftIds = new Set(
-      listed.collections
-        .filter((collection) => records.get(collection.id)?.published === false)
-        .map((collection) => collection.id),
-    )
-    draftCollections += draftIds.size
-    for (const file of listed.files) {
-      if (formatVariantId(file.name)) continue
-      if (!file.collectionId || !draftIds.has(file.collectionId)) publishedAssets += 1
-    }
-    for (const collection of listed.collections) {
-      const members = listed.files.filter((file) => file.collectionId === collection.id && !formatVariantId(file.name))
-      const record = records.get(collection.id)
-      const chosen = record?.coverFileId ? members.find((file) => file.id === record.coverFileId) : undefined
-      const cover = chosen ?? newestFile(members)
-      collections.push({
-        id: collection.id,
-        title: collection.name,
-        count: members.length,
-        published: record ? record.published : true,
-        accountId: entry.account.id,
-        accountLabel: entry.account.label,
-        clientFolderId: entry.account.driveFolderId,
-        coverFileId: cover?.id ?? null,
-        coverVideo: cover?.mimeType.startsWith('video/') ?? false,
-        description: record?.description ?? '',
-        tags: record?.tags ?? [],
-      })
-    }
+    if (!entry.indexed) continue
+    const summary = summarizeIndexed(entry.account, entry.indexed, records)
+    publishedAssets += summary.publishedAssets
+    draftCollections += summary.draftCollections
+    collections.push(...summary.collections)
   }
 
   return {
@@ -155,6 +100,7 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
       label: account.label,
       hasFolder: account.hasFolder,
       role: account.role,
+      preparing: preparingIds.has(account.id),
     })),
     collections,
     requests: requestSnap.docs
@@ -163,6 +109,8 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
         return row ? [row] : []
       })
       .sort((left, right) => requestStatusRank(left.status) - requestStatusRank(right.status)),
+    initialUsers,
+    initialUserPageCount,
   }
 }
 
@@ -217,17 +165,44 @@ function summarizeIndexed(
   return { publishedAssets, draftCollections: draftIds.size, collections: rows }
 }
 
-function scheduleDrain(jobId: string): void {
+function scheduleMissingSync(targets: Array<{ uid: string; folderId: string }>): void {
   try {
-    after(() => drainJob(jobId))
+    after(async () => {
+      await mapWithConcurrency(targets, BACKGROUND_SYNC_CONCURRENCY, async (target) => {
+        try {
+          const jobId = await enqueueJob({
+            kind: 'sync-library',
+            folderId: target.folderId,
+            uid: target.uid,
+          })
+          await drainJob(jobId)
+        } catch (error) {
+          reportError('admin.sync', error)
+        }
+      })
+    })
   } catch {
     // Ignore outside request lifecycle.
   }
 }
 
-function newestFile(files: DrivePlacedFile[]): DrivePlacedFile | null {
-  const sorted = [...files].sort((left, right) => (right.modifiedTime ?? '').localeCompare(left.modifiedTime ?? ''))
-  return sorted[0] ?? null
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex
+      nextIndex += 1
+      results[current] = await worker(items[current])
+    }
+  })
+  await Promise.all(workers)
+  return results
 }
 
 function mapRequest(id: string, data: Record<string, unknown>): ServiceRequestRow | null {

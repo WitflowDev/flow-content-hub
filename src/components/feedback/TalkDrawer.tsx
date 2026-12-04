@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { Icon } from '@/components/icons'
 import { submitServiceRequest } from '@/lib/admin/actions'
@@ -45,6 +45,13 @@ function assetOnPath(pathname: string, getMedia: (id: string) => MediaItem | nul
   }
 }
 
+function nextRequestKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`
+}
+
 export function TalkDrawer() {
   const pathname = usePathname()
   const { getMedia } = useLibrary()
@@ -54,6 +61,8 @@ export function TalkDrawer() {
   const [phoneIso, setPhoneIso] = useState(DEFAULT_DIAL_ISO)
   const [phoneNumber, setPhoneNumber] = useState('')
   const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
+  const requestKeyRef = useRef('')
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -64,28 +73,38 @@ export function TalkDrawer() {
   }, [closeDrawer, sending])
 
   async function send() {
-    if (sending) return
+    if (sendingRef.current || sending) return
     if (!selectedService) {
       toast('Choose a service')
       return
     }
+    sendingRef.current = true
     setSending(true)
-    const result = await submitServiceRequest({
-      service: selectedService,
-      message,
-      phoneIso,
-      phoneNumber,
-      assetFileId: asset?.driveFileId ?? '',
-    })
-    setSending(false)
-    if (!result.ok) {
-      toast(result.message)
-      return
+    if (!requestKeyRef.current) requestKeyRef.current = nextRequestKey()
+    try {
+      const result = await submitServiceRequest({
+        service: selectedService,
+        message,
+        phoneIso,
+        phoneNumber,
+        assetFileId: asset?.driveFileId ?? '',
+        idempotencyKey: requestKeyRef.current,
+      })
+      if (!result.ok) {
+        toast(result.message)
+        return
+      }
+      requestKeyRef.current = ''
+      setMessage('')
+      setPhoneNumber('')
+      closeDrawer()
+      toast('Message sent to Flow', 'success')
+    } catch {
+      toast('Could not send your request. Check your connection and try again.')
+    } finally {
+      sendingRef.current = false
+      setSending(false)
     }
-    setMessage('')
-    setPhoneNumber('')
-    closeDrawer()
-    toast('Message sent to Flow', 'success')
   }
 
   return (
@@ -109,7 +128,10 @@ export function TalkDrawer() {
               type="button"
               className={selectedService === name ? 'talk-service on' : 'talk-service'}
               aria-pressed={selectedService === name}
-              onClick={() => setSelectedService(name)}
+              onClick={() => {
+                requestKeyRef.current = ''
+                setSelectedService(name)
+              }}
             >
               {name}
             </button>
@@ -131,7 +153,10 @@ export function TalkDrawer() {
             placeholder="E.g. We’d like to turn this collection into a paid campaign…"
             value={message}
             maxLength={1000}
-            onChange={(event) => setMessage(event.target.value)}
+            onChange={(event) => {
+              requestKeyRef.current = ''
+              setMessage(event.target.value)
+            }}
           />
         </div>
         <div className="field">
@@ -141,7 +166,10 @@ export function TalkDrawer() {
               id="service-phone-country"
               aria-label="Country code"
               value={phoneIso}
-              onChange={(event) => setPhoneIso(event.target.value)}
+              onChange={(event) => {
+                requestKeyRef.current = ''
+                setPhoneIso(event.target.value)
+              }}
             >
               {DIAL_COUNTRIES.map((country) => (
                 <option key={country.iso} value={country.iso}>
@@ -156,7 +184,10 @@ export function TalkDrawer() {
               placeholder="Optional"
               value={phoneNumber}
               maxLength={20}
-              onChange={(event) => setPhoneNumber(event.target.value)}
+              onChange={(event) => {
+                requestKeyRef.current = ''
+                setPhoneNumber(event.target.value)
+              }}
             />
           </div>
         </div>
