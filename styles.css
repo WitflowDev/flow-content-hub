@@ -589,6 +589,12 @@ button.status,select.status{border:0;font:inherit;font-size:9px;font-weight:800;
 .panel-head{gap:16px;margin-bottom:16px}
 .admin-row{gap:16px;padding:14px 0}
 .request-row{gap:16px;padding:16px 0}
+.day-request-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.admin-confirm-backdrop{position:fixed;inset:0;z-index:90;background:rgba(15,16,22,.56);display:grid;place-items:center;padding:20px}
+.admin-confirm-dialog{width:min(440px,100%);background:var(--surface,#fff);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:22px;box-shadow:var(--shadow)}
+.admin-confirm-dialog h3{margin:8px 0;font-size:20px}
+.admin-confirm-dialog p{margin:0 0 18px;color:var(--muted);font-size:13px;line-height:1.5}
+.admin-confirm-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
 .admin-filters{gap:8px;margin-bottom:16px}
 .admin-posts{gap:18px}
 .admin-editor-actions,.admin-board-actions{gap:12px}

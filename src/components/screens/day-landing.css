@@ -250,6 +250,27 @@
 .day-landing .field input[aria-invalid="true"] {border-color:#c94760}
 .day-landing .field-row {display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .day-landing .booking-submit {width:100%;justify-content:space-between;margin-top:4px}
+.day-landing .booking-submit:disabled {cursor:not-allowed;opacity:.72;transform:none;box-shadow:none}
+.day-landing .booking-submit.is-saved,.day-landing .booking-submit.is-saved:disabled {opacity:1;cursor:default;background:#147a55;border-color:#147a55;color:#fff;box-shadow:none;transform:none}
+.day-landing .booking-saved-banner {display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:10px;background:#ecf9f3;border:1px solid #a8dfc7;color:#0f5138;font-size:12px;line-height:1.5;margin-top:2px}
+.day-landing .booking-saved-banner strong {display:block;font-size:12.5px;color:#0b3d2a;margin-bottom:2px}
+.day-landing .booking-saved-banner p {margin:0;font-size:11.5px;color:inherit}
+.day-landing .booking-saved-icon {width:20px;height:20px;border-radius:999px;background:#147a55;color:#fff;display:grid;place-items:center;flex:none;margin-top:1px}
+.day-landing .booking-saved-icon .icon {width:12px;height:12px}
+.day-landing .content-day-layout {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0;max-width:100%;box-sizing:border-box}
+.day-landing .content-day-layout.has-status {grid-template-columns:minmax(0,1fr) minmax(250px,310px);align-items:start}
+.day-landing .content-day-main {min-width:0;max-width:100%;box-sizing:border-box}
+.day-landing .content-day-status-card {min-width:0;max-width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:17px;padding:20px;background:#fff;display:flex;flex-direction:column;gap:12px;overflow-wrap:anywhere}
+.day-landing .content-day-status-lead {margin:0;font-size:14px;line-height:1.5;color:var(--text)}
+.day-landing .content-day-status-meta {margin:0;font-size:12px;line-height:1.45;color:var(--muted)}
+.day-landing .content-day-status-badge {display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:5px 10px;border-radius:999px;font-size:11px;font-weight:750;letter-spacing:.02em;border:1px solid transparent}
+.day-landing .content-day-status-badge.is-pending {background:#fff6e5;border-color:#f3d299;color:#8a5300}
+.day-landing .content-day-status-badge.is-confirmed {background:#ecf9f3;border-color:#a8dfc7;color:#0f5138}
+.day-landing .content-day-status-badge.is-cancelled {background:#fef1f2;border-color:#f5b8c0;color:#9f1239}
+.day-landing .content-day-status-history {border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px}
+.day-landing .content-day-status-history-label {font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:800}
+.day-landing .content-day-status-item {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text)}
+.day-landing .content-day-status-item small {display:block;color:var(--muted);font-size:10.5px}
 .day-landing .form-message {color:#9495a4;font-size:10.3px;line-height:1.5;margin:0}
 .day-landing .form-message.error {color:#c94760}
 .day-landing .booking-confirm {position:fixed;inset:0;z-index:80;background:rgba(18,18,23,.42);display:grid;place-items:center;padding:20px}
@@ -302,6 +323,7 @@
   .day-landing .hero h1 {font-size:44px}
   .day-landing .day-visual {height:300px}
   .day-landing .contentday-section {gap:28px}
+  .day-landing .content-day-layout.has-status {grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:850px) {
   .day-landing .container,.day-landing .landing-foot {width:min(calc(100% - 40px),720px)}

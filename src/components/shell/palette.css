@@ -79,3 +79,21 @@
   color: var(--on-accent);
   border-color: var(--flow);
 }
+.palette-custom .content-day-embed .booking-submit.is-saved,
+.palette-custom .content-day-embed .booking-submit.is-saved:disabled {
+  opacity: 1;
+  background: #147a55;
+  color: #fff;
+  border-color: #147a55;
+}
+.palette-custom .content-day-embed .booking-saved-banner {
+  background: color-mix(in srgb, #168b60 14%, var(--surface));
+  border-color: color-mix(in srgb, #168b60 45%, var(--line));
+  color: var(--text);
+}
+.palette-custom .content-day-embed .booking-saved-banner strong { color: var(--text); }
+.palette-custom .content-day-embed .booking-saved-icon { background: #147a55; color: #fff; }
+.palette-custom .content-day-embed .content-day-status-card { background: var(--surface); color: var(--text); border-color: var(--line); }
+.palette-custom .content-day-embed .content-day-status-badge.is-pending { background: color-mix(in srgb, #d97706 16%, var(--surface)); border-color: color-mix(in srgb, #d97706 45%, var(--line)); color: var(--text); }
+.palette-custom .content-day-embed .content-day-status-badge.is-confirmed { background: color-mix(in srgb, #168b60 16%, var(--surface)); border-color: color-mix(in srgb, #168b60 45%, var(--line)); color: var(--text); }
+.palette-custom .content-day-embed .content-day-status-badge.is-cancelled { background: color-mix(in srgb, #e11d48 16%, var(--surface)); border-color: color-mix(in srgb, #e11d48 45%, var(--line)); color: var(--text); }

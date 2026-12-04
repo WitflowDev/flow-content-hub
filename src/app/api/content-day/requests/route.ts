@@ -36,11 +36,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    await saveContentDayRequest({ accountId: user.uid, ...parsed })
+    const saved = await saveContentDayRequest({ accountId: user.uid, ...parsed })
+    return NextResponse.json({ ok: true, request: saved })
   } catch {
     return NextResponse.json({ error: 'The request could not be saved.' }, { status: 500 })
   }
-  return NextResponse.json({ ok: true })
 }
 
 function readBody(value: unknown): { name: string; email: string; company: string; plan: 'monthly' | 'quarterly' | 'semiannual'; date: string } | null {

@@ -3,7 +3,7 @@ import { AdminScreen } from '@/components/screens/AdminScreen'
 import { listDownloadEvents } from '@/lib/admin/downloads'
 import { loadAdminOverview } from '@/lib/admin/overview'
 import { parseRole } from '@/lib/auth'
-import { listRequestedContentDays } from '@/lib/content-day-requests'
+import { listConfirmedContentDays, listRequestedContentDays } from '@/lib/content-day-requests'
 import { readUserProfile } from '@/lib/firebase/profile'
 import { readMetrics } from '@/lib/observe'
 import { getSessionUser } from '@/lib/firebase/session'
@@ -17,10 +17,19 @@ export default async function AdminPage() {
   const profile = await readUserProfile(user.uid)
   if (!profile || parseRole(profile.role) !== 'admin') redirect('/home')
 
-  const [overview, contentDays, downloads] = await Promise.all([
+  const [overview, contentDays, confirmedContentDays, downloads] = await Promise.all([
     loadAdminOverview(),
     listRequestedContentDays(),
+    listConfirmedContentDays(),
     listDownloadEvents(),
   ])
-  return <AdminScreen {...overview} contentDays={contentDays} downloads={downloads} metrics={readMetrics()} />
+  return (
+    <AdminScreen
+      {...overview}
+      contentDays={contentDays}
+      confirmedContentDays={confirmedContentDays}
+      downloads={downloads}
+      metrics={readMetrics()}
+    />
+  )
 }

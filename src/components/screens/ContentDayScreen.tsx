@@ -1,8 +1,27 @@
 'use client'
 
+import { useState } from 'react'
 import { ContentDayBooking } from '@/components/content-day/ContentDayBooking'
+import {
+  clientContentDayStatus,
+  contentDayPlans,
+  formatContentDay,
+  parseDateKey,
+  type ContentDayRequest,
+} from '@/lib/content-day'
 
-export function ContentDayScreen() {
+export function ContentDayScreen({ initialRequests = [] }: { initialRequests?: ContentDayRequest[] }) {
+  const [requests, setRequests] = useState<ContentDayRequest[]>(initialRequests)
+
+  function handleRequestSaved(saved: ContentDayRequest) {
+    setRequests((current) => [saved, ...current.filter((item) => item.id !== saved.id)])
+  }
+
+  const latest = requests[0] ?? null
+  const latestStatus = latest ? clientContentDayStatus(latest.status) : null
+  const latestDate = latest ? parseDateKey(latest.date) : null
+  const history = requests.slice(1, 5)
+
   return (
     <div className="page content-day-page">
       <header className="page-head">
@@ -20,7 +39,42 @@ export function ContentDayScreen() {
           <span>Up to 40 photographs</span>
           <span>Posts, covers and Hub</span>
         </div>
-        <ContentDayBooking mode="send" />
+        <div className={latest ? 'content-day-layout has-status' : 'content-day-layout'}>
+          <div className="content-day-main">
+            <ContentDayBooking mode="send" onRequestSaved={handleRequestSaved} />
+          </div>
+          {latest && latestStatus ? (
+            <aside className="content-day-status-card" aria-label="Content Day request status">
+              <span className="eyebrow">YOUR REQUEST</span>
+              <span className={`content-day-status-badge is-${latestStatus.tone}`}>{latestStatus.label}</span>
+              <p className="content-day-status-lead">
+                You have requested a Content Day for{' '}
+                <strong>{latestDate ? formatContentDay(latestDate) : latest.date}</strong>
+              </p>
+              <p className="content-day-status-meta">
+                09:00 to 18:00 · {contentDayPlans[latest.plan].name} plan · {latest.company}
+              </p>
+              {history.length > 0 ? (
+                <div className="content-day-status-history">
+                  <span className="content-day-status-history-label">Previous requests</span>
+                  {history.map((item) => {
+                    const info = clientContentDayStatus(item.status)
+                    const date = parseDateKey(item.date)
+                    return (
+                      <div className="content-day-status-item" key={item.id}>
+                        <div>
+                          <span>{date ? formatContentDay(date) : item.date}</span>
+                          <small>{contentDayPlans[item.plan].name} plan</small>
+                        </div>
+                        <span className={`content-day-status-badge is-${info.tone}`}>{info.label}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </aside>
+          ) : null}
+        </div>
         <p className="plan-note">
           *Up to 5 edited reels or 1 short horizontal video per session, and up to 40 edited photographs. Simple covers, ideas and post materials are agreed in the brief. Publishing, social management and ads are not included. Hub access is for viewing and downloading the delivered files.
         </p>

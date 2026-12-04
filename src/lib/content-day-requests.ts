@@ -28,9 +28,9 @@ export async function saveContentDayRequest(input: {
   company: string
   plan: ContentDayPlanId
   date: string
-}): Promise<void> {
+}): Promise<ContentDayRequest> {
   const db = adminDb()
-  await db.runTransaction(async (tx) => {
+  return db.runTransaction(async (tx) => {
     const query = db
       .collection(COLLECTION)
       .where('accountId', '==', input.accountId)
@@ -49,6 +49,18 @@ export async function saveContentDayRequest(input: {
       createdAt: FieldValue.serverTimestamp(),
       eventId: '',
     })
+    return {
+      id: ref.id,
+      accountId: input.accountId,
+      name: input.name,
+      email: input.email,
+      company: input.company,
+      plan: input.plan,
+      date: input.date,
+      status: 'requested',
+      eventId: '',
+      updatedAtMs: Date.now(),
+    }
   })
 }
 
@@ -58,9 +70,96 @@ export async function listRequestedContentDays(): Promise<ContentDayRequest[]> {
     .where('status', 'in', ['requested', 'confirming'])
     .limit(50)
     .get()
-  return snap.docs.flatMap((item) => {
-    const row = readRequest(item.id, item.data() as Record<string, unknown>)
-    return row ? [row] : []
+  return snap.docs
+    .flatMap((item) => {
+      const row = readRequest(item.id, item.data() as Record<string, unknown>)
+      return row ? [row] : []
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function listAccountContentDays(accountId: string): Promise<ContentDayRequest[]> {
+  const cleanId = accountId.trim()
+  if (!cleanId) return []
+  const snap = await adminDb()
+    .collection(COLLECTION)
+    .where('accountId', '==', cleanId)
+    .limit(20)
+    .get()
+  return snap.docs
+    .flatMap((item) => {
+      const row = readRequest(item.id, item.data() as Record<string, unknown>)
+      return row ? [row] : []
+    })
+    .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0) || b.date.localeCompare(a.date))
+}
+
+export async function listConfirmedContentDays(): Promise<ContentDayRequest[]> {
+  const snap = await adminDb()
+    .collection(COLLECTION)
+    .where('status', '==', 'confirmed')
+    .limit(50)
+    .get()
+  return snap.docs
+    .flatMap((item) => {
+      const row = readRequest(item.id, item.data() as Record<string, unknown>)
+      return row ? [row] : []
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export async function rejectContentDayRequest(id: string): Promise<'rejected' | 'not-open'> {
+  if (!DOC_ID_PATTERN.test(id)) return 'not-open'
+  const db = adminDb()
+  const ref = db.collection(COLLECTION).doc(id)
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return 'not-open'
+    const row = readRequest(snap.id, (snap.data() ?? {}) as Record<string, unknown>)
+    if (!row || row.status !== 'requested') return 'not-open'
+    tx.set(
+      ref,
+      {
+        status: 'rejected',
+        claimToken: '',
+        rejectedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    )
+    return 'rejected'
+  })
+}
+
+export async function readConfirmedContentDay(id: string): Promise<ContentDayRequest | null> {
+  if (!DOC_ID_PATTERN.test(id)) return null
+  const snap = await adminDb().collection(COLLECTION).doc(id).get()
+  if (!snap.exists) return null
+  const row = readRequest(snap.id, (snap.data() ?? {}) as Record<string, unknown>)
+  if (!row || row.status !== 'confirmed') return null
+  return row
+}
+
+export async function cancelConfirmedContentDayRecord(id: string, date: string): Promise<void> {
+  if (!DOC_ID_PATTERN.test(id) || !parseDateKey(date)) return
+  const db = adminDb()
+  const ref = db.collection(COLLECTION).doc(id)
+  const resRef = db.collection(RESERVATIONS).doc(date)
+  await db.runTransaction(async (tx) => {
+    const [snap, resSnap] = await Promise.all([tx.get(ref), tx.get(resRef)])
+    if (snap.exists) {
+      tx.set(
+        ref,
+        {
+          status: 'cancelled',
+          claimToken: '',
+          cancelledAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      )
+    }
+    if (resSnap.exists && text(resSnap.get('requestId')) === id) {
+      tx.delete(resRef)
+    }
   })
 }
 
@@ -243,7 +342,13 @@ function readRequest(id: string, data: Record<string, unknown>): ContentDayReque
   const company = text(data.company)
   const accountId = text(data.accountId)
   if (!name || !email || !company || !accountId) return null
-  return { id, accountId, name, email, company, plan, date, status }
+  const updatedAtMs = Math.max(
+    timestampMs(data.cancelledAt),
+    timestampMs(data.rejectedAt),
+    timestampMs(data.confirmedAt),
+    timestampMs(data.createdAt),
+  )
+  return { id, accountId, name, email, company, plan, date, status, eventId: text(data.eventId), updatedAtMs }
 }
 
 function isRequestStatus(value: string): value is ContentDayRequestStatus {
@@ -251,10 +356,22 @@ function isRequestStatus(value: string): value is ContentDayRequestStatus {
     case 'requested':
     case 'confirming':
     case 'confirmed':
+    case 'rejected':
+    case 'cancelled':
       return true
     default:
       return false
   }
+}
+
+function timestampMs(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (value instanceof Date) return value.getTime()
+  if (value && typeof value === 'object' && 'toMillis' in value && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
+    const ms = (value as { toMillis: () => number }).toMillis()
+    return Number.isFinite(ms) ? ms : 0
+  }
+  return 0
 }
 
 function text(value: unknown): string {

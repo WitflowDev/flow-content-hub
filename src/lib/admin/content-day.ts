@@ -1,20 +1,36 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
+import { invalidateContentDayAvailabilityCache } from '@/lib/calendar/availability-cache'
 import {
   busyContentDayKeys,
   contentDayCalendarConfigured,
+  contentDayEventId,
   createContentDayEvent,
+  deleteContentDayEvent,
   getContentDayEvent,
 } from '@/lib/calendar/content-day'
 import { canRequestContentDay, contentDayPlans, firstContentDay, parseDateKey } from '@/lib/content-day'
 import {
+  cancelConfirmedContentDayRecord,
   claimContentDayForConfirm,
   markContentDayConfirmed,
+  readConfirmedContentDay,
+  rejectContentDayRequest,
   releaseContentDayClaim,
 } from '@/lib/content-day-requests'
 import { requireAdmin } from '@/lib/auth/admin'
 
 type Result = { ok: true } | { ok: false; message: string }
+
+function revalidateContentDayViews(): void {
+  try {
+    revalidatePath('/admin')
+    revalidatePath('/content-day')
+  } catch {
+    // Ignore when executed outside a Next.js request context (e.g. unit tests).
+  }
+}
 
 export async function confirmContentDay(input: { id: string }): Promise<Result> {
   const admin = await requireAdmin()
@@ -67,6 +83,8 @@ export async function confirmContentDay(input: { id: string }): Promise<Result> 
       plan: contentDayPlans[request.plan].name,
     })
     await markContentDayConfirmed(request.id, request.date, createdEventId, claimToken)
+    invalidateContentDayAvailabilityCache()
+    revalidateContentDayViews()
   } catch (error) {
     if (!createdEventId) {
       const existing = await getContentDayEvent(request.date).catch(() => null)
@@ -85,5 +103,42 @@ export async function confirmContentDay(input: { id: string }): Promise<Result> 
     if (message.length > 0 && message.length <= 180) return { ok: false, message }
     return { ok: false, message: 'The Content Day could not be added to Google Calendar.' }
   }
+  return { ok: true }
+}
+
+export async function rejectContentDay(input: { id: string }): Promise<Result> {
+  const admin = await requireAdmin()
+  if (!admin) return { ok: false, message: 'Only an admin can reject a Content Day request.' }
+  const outcome = await rejectContentDayRequest(input.id)
+  if (outcome !== 'rejected') {
+    return { ok: false, message: 'That Content Day request is no longer open.' }
+  }
+  revalidateContentDayViews()
+  return { ok: true }
+}
+
+export async function deleteContentDay(input: { id: string }): Promise<Result> {
+  const admin = await requireAdmin()
+  if (!admin) return { ok: false, message: 'Only an admin can delete a Content Day.' }
+  const row = await readConfirmedContentDay(input.id)
+  if (!row) {
+    return { ok: false, message: 'That confirmed Content Day was not found.' }
+  }
+  const eventId = row.eventId || contentDayEventId(row.date)
+  if (contentDayCalendarConfigured()) {
+    try {
+      await deleteContentDayEvent(eventId)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (message.length > 0 && message.length <= 180) return { ok: false, message }
+      return { ok: false, message: 'The Content Day could not be removed from Google Calendar.' }
+    }
+  } else if (row.eventId) {
+    return { ok: false, message: 'Google Calendar is not connected yet.' }
+  }
+
+  await cancelConfirmedContentDayRecord(row.id, row.date)
+  invalidateContentDayAvailabilityCache()
+  revalidateContentDayViews()
   return { ok: true }
 }

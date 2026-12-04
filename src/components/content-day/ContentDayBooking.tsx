@@ -16,6 +16,7 @@ import {
   saveContentDayDraft,
   type ContentDayDraft,
   type ContentDayPlanId,
+  type ContentDayRequest,
 } from '@/lib/content-day'
 
 const opening = firstContentDay()
@@ -36,6 +37,28 @@ function isAvailability(value: unknown): value is { configured: boolean; busy: s
   return typeof body.configured === 'boolean' && Array.isArray(body.busy) && body.busy.every((item) => typeof item === 'string')
 }
 
+function readSavedRequest(value: unknown): ContentDayRequest | null {
+  if (!value || typeof value !== 'object' || !('request' in value)) return null
+  const req = (value as { request?: unknown }).request
+  if (!req || typeof req !== 'object') return null
+  const item = req as Record<string, unknown>
+  if (typeof item.id !== 'string' || typeof item.date !== 'string' || typeof item.plan !== 'string' || !isContentDayPlan(item.plan)) {
+    return null
+  }
+  if (typeof item.name !== 'string' || typeof item.email !== 'string' || typeof item.company !== 'string') return null
+  return {
+    id: item.id,
+    accountId: typeof item.accountId === 'string' ? item.accountId : '',
+    name: item.name,
+    email: item.email,
+    company: item.company,
+    plan: item.plan,
+    date: item.date,
+    status: 'requested',
+    updatedAtMs: typeof item.updatedAtMs === 'number' ? item.updatedAtMs : Date.now(),
+  }
+}
+
 function messageFrom(value: unknown): string {
   if (!value || typeof value !== 'object' || !('error' in value)) return 'The request could not be saved.'
   const error = (value as { error?: unknown }).error
@@ -54,14 +77,24 @@ function Arrow() {
   )
 }
 
+function CheckIcon() {
+  return (
+    <svg className="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  )
+}
+
 export function ContentDayBooking({
   mode,
   plan: planProp,
   onPlanChange,
+  onRequestSaved,
 }: {
   mode: 'ask' | 'send'
   plan?: ContentDayPlanId
   onPlanChange?: (plan: ContentDayPlanId) => void
+  onRequestSaved?: (request: ContentDayRequest) => void
 }) {
   const router = useRouter()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -117,7 +150,7 @@ export function ContentDayBooking({
     const to = dateKey(end)
     const controller = new AbortController()
     let active = true
-    void fetch(`/api/content-day/availability?from=${from}&to=${to}`, { signal: controller.signal })
+    void fetch(`/api/content-day/availability?from=${from}&to=${to}`, { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
         const body: unknown = await response.json().catch(() => null)
         if (!active) return
@@ -151,6 +184,7 @@ export function ContentDayBooking({
   )
   const [messageError, setMessageError] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [savedRequest, setSavedRequest] = useState<ContentDayDraft | null>(null)
   const [ready, setReady] = useState<ContentDayDraft | null>(null)
   const minDate = opening.minDate
   const firstMonth = useMemo(() => new Date(opening.date.getFullYear(), opening.date.getMonth(), 1), [])
@@ -169,7 +203,19 @@ export function ContentDayBooking({
     return items
   }, [month])
 
+  function resetSaved() {
+    if (!savedRequest) return
+    setSavedRequest(null)
+    setMessageError(false)
+    setMessage(
+      mode === 'ask'
+        ? 'We ask you to create an account before this request is finished. Nothing is charged.'
+        : 'The date is added to the Flow calendar only after we confirm it.',
+    )
+  }
+
   function setPlan(next: ContentDayPlanId) {
+    resetSaved()
     if (mode === 'ask') onPlanChange?.(next)
     else setLocalPlan(next)
   }
@@ -199,7 +245,7 @@ export function ContentDayBooking({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) return
+    if (submitting || savedRequest) return
     const next = collect()
     if (!next || !selected) return
     if (calendarError || !canRequestContentDay(selected, minDate, blocked)) {
@@ -227,8 +273,17 @@ export function ContentDayBooking({
         return
       }
       clearContentDayDraft()
+      setSavedRequest(next)
       setMessageError(false)
-      setMessage('Request saved. It is added to the Flow calendar only after we confirm it.')
+      setMessage('')
+      const created = readSavedRequest(body) ?? {
+        id: `local-${next.date}-${Date.now()}`,
+        accountId: '',
+        ...next,
+        status: 'requested' as const,
+        updatedAtMs: Date.now(),
+      }
+      onRequestSaved?.(created)
     } catch {
       setMessageError(true)
       setMessage('The request could not be saved. Try again in a moment.')
@@ -295,7 +350,10 @@ export function ContentDayBooking({
                 disabled={!dayIsOpen(date)}
                 className={dayIsOpen(date) ? (sameContentDay(date, selected) ? 'selectable selected' : 'selectable') : undefined}
                 aria-pressed={sameContentDay(date, selected)}
-                onClick={() => setSelected(date)}
+                onClick={() => {
+                  if (!sameContentDay(date, selected)) resetSaved()
+                  setSelected(date)
+                }}
               >
                 {date.getDate()}
               </button>
@@ -345,23 +403,37 @@ export function ContentDayBooking({
           <div className="field-row">
             <div className="field">
               <label htmlFor={`${mode}-name`}>Name</label>
-              <input id={`${mode}-name`} value={name} autoComplete="name" placeholder="Your name" aria-invalid={invalid === 'name'} onChange={(event) => setName(event.target.value)} required />
+              <input id={`${mode}-name`} value={name} autoComplete="name" placeholder="Your name" aria-invalid={invalid === 'name'} onChange={(event) => { resetSaved(); setName(event.target.value) }} required />
             </div>
             <div className="field">
               <label htmlFor={`${mode}-email`}>Email</label>
-              <input id={`${mode}-email`} type="email" value={email} autoComplete="email" placeholder="name@company.com" aria-invalid={invalid === 'email'} onChange={(event) => setEmail(event.target.value)} required />
+              <input id={`${mode}-email`} type="email" value={email} autoComplete="email" placeholder="name@company.com" aria-invalid={invalid === 'email'} onChange={(event) => { resetSaved(); setEmail(event.target.value) }} required />
             </div>
           </div>
           <div className="field">
             <label htmlFor={`${mode}-company`}>Company</label>
-            <input id={`${mode}-company`} value={company} autoComplete="organization" placeholder="Company name" aria-invalid={invalid === 'company'} onChange={(event) => setCompany(event.target.value)} required />
+            <input id={`${mode}-company`} value={company} autoComplete="organization" placeholder="Company name" aria-invalid={invalid === 'company'} onChange={(event) => { resetSaved(); setCompany(event.target.value) }} required />
           </div>
-          <button type="submit" className="btn btn-primary booking-submit" disabled={calendarError || submitting} aria-busy={submitting}>
-            {submitting ? 'Saving…' : mode === 'ask' ? 'Continue' : 'Request availability'} {submitting ? null : <Arrow />}
+          <button type="submit" className={savedRequest ? 'btn btn-primary booking-submit is-saved' : 'btn btn-primary booking-submit'} disabled={calendarError || submitting || Boolean(savedRequest)} aria-busy={submitting}>
+            {submitting ? 'Saving…' : savedRequest ? 'Request saved' : mode === 'ask' ? 'Continue' : 'Request availability'} {submitting ? null : savedRequest ? <CheckIcon /> : <Arrow />}
           </button>
-          <p className={messageError ? 'form-message error' : 'form-message'} role="status">
-            {message}
-          </p>
+          {savedRequest ? (
+            <div className="booking-saved-banner" role="status" aria-live="polite">
+              <span className="booking-saved-icon" aria-hidden="true">
+                <CheckIcon />
+              </span>
+              <div>
+                <strong>Availability request saved</strong>
+                <p>
+                  Your request for {formatContentDay(parseDateKey(savedRequest.date) ?? selected)} (09:00 to 18:00 · {contentDayPlans[savedRequest.plan].name} plan) is registered and waiting for confirmation from the Flow team.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className={messageError ? 'form-message error' : 'form-message'} role="status">
+              {message}
+            </p>
+          )}
         </form>
       </div>
     </div>

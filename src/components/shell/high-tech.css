@@ -598,6 +598,27 @@
   color:var(--on-text);
   border-color:var(--text);
 }
+.theme-high-tech .content-day-embed .booking-submit.is-saved,
+.theme-high-tech .content-day-embed .booking-submit.is-saved:disabled {
+  opacity:1;
+  background:#134e3a;
+  border-color:#34d399;
+  color:#ecfdf5;
+  border-radius:4px;
+}
+.theme-high-tech .content-day-embed .booking-saved-banner {
+  background:rgba(16,78,58,.35);
+  border-color:rgba(52,211,153,.45);
+  color:#d1fae5;
+  border-radius:6px;
+}
+.theme-high-tech .content-day-embed .booking-saved-banner strong {color:#fff}
+.theme-high-tech .content-day-embed .booking-saved-icon {background:#10b981;color:#06281e}
+.theme-high-tech .content-day-embed .content-day-status-card {background:var(--surface);color:var(--text);border-color:var(--line);border-radius:6px;box-shadow:none}
+.theme-high-tech .content-day-embed .content-day-status-badge {border-radius:4px}
+.theme-high-tech .content-day-embed .content-day-status-badge.is-pending {background:rgba(180,120,24,.28);border-color:rgba(251,191,36,.48);color:#fde68a}
+.theme-high-tech .content-day-embed .content-day-status-badge.is-confirmed {background:rgba(16,78,58,.42);border-color:rgba(52,211,153,.48);color:#d1fae5}
+.theme-high-tech .content-day-embed .content-day-status-badge.is-cancelled {background:rgba(159,18,57,.3);border-color:rgba(251,113,133,.48);color:#fecdd3}
 .theme-high-tech .content-day-embed .field input:focus,
 .theme-high-tech .content-day-embed .field select:focus {border-color:var(--muted);box-shadow:none}
 .theme-high-tech .content-day-embed .booking-confirm {background:rgba(0,0,0,.8)}

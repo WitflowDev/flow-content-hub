@@ -208,6 +208,24 @@ export async function createContentDayEvent(input: {
   return created.id
 }
 
+export async function deleteContentDayEvent(eventId: string): Promise<'deleted' | 'not-found'> {
+  const calendar = calendarId()
+  if (!calendar) throw new Error('Google Calendar is not connected.')
+  const cleanId = eventId.trim()
+  if (!cleanId) throw new Error('The Content Day event ID is missing.')
+  const token = await calendarAccessToken()
+  const response = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar)}/events/${encodeURIComponent(cleanId)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  )
+  if (response.status === 404 || response.status === 410) return 'not-found'
+  if (response.status === 204 || response.ok) return 'deleted'
+  throw new Error(await calendarError(response))
+}
+
 function calendarId(): string {
   return process.env.GOOGLE_CALENDAR_ID?.trim() ?? ''
 }

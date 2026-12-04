@@ -8,7 +8,7 @@ import { AdminUsers } from '@/components/admin/AdminUsers'
 import { UploadDialog } from '@/components/admin/UploadDialog'
 import { Icon } from '@/components/icons'
 import { AdminCollectionBoard } from '@/components/screens/AdminCollectionBoard'
-import { confirmContentDay } from '@/lib/admin/content-day'
+import { confirmContentDay, deleteContentDay, rejectContentDay } from '@/lib/admin/content-day'
 import { deleteAdminCollection } from '@/lib/admin/content'
 import { setCollectionPublished, setRequestStatus } from '@/lib/admin/actions'
 import { contentDayPlans, formatContentDay, parseDateKey, type ContentDayRequest } from '@/lib/content-day'
@@ -60,6 +60,7 @@ export function AdminScreen({
   initialUsers,
   initialUserPageCount,
   contentDays,
+  confirmedContentDays = [],
   downloads,
   metrics,
 }: {
@@ -73,6 +74,7 @@ export function AdminScreen({
   initialUsers?: AdminUser[]
   initialUserPageCount?: number
   contentDays: ContentDayRequest[]
+  confirmedContentDays?: ContentDayRequest[]
   downloads: DownloadEvent[]
   metrics: MetricReading[]
 }) {
@@ -86,6 +88,10 @@ export function AdminScreen({
   const [requestFilter, setRequestFilter] = useState<RequestFilter>('all')
   const [savingRequests, setSavingRequests] = useState<Set<string>>(() => new Set())
   const [confirmingDays, setConfirmingDays] = useState<Set<string>>(() => new Set())
+  const [pendingRejectDay, setPendingRejectDay] = useState('')
+  const [rejectingDays, setRejectingDays] = useState<Set<string>>(() => new Set())
+  const [deleteDayTarget, setDeleteDayTarget] = useState<ContentDayRequest | null>(null)
+  const [deletingDayId, setDeletingDayId] = useState('')
   const opened = openedId ? (collections.find((collection) => collection.id === openedId) ?? null) : null
   const clientCollections = clientId === 'all' ? collections : collections.filter((collection) => collection.accountId === clientId)
   const visibleCollections = showAll ? clientCollections : clientCollections.slice(0, PREVIEW_COUNT)
@@ -124,6 +130,38 @@ export function AdminScreen({
       return
     }
     toast('Content Day added to the calendar', 'success')
+    router.refresh()
+  }
+
+  async function onRejectDay(id: string) {
+    if (rejectingDays.has(id)) return
+    setRejectingDays((current) => new Set(current).add(id))
+    const result = await rejectContentDay({ id })
+    setRejectingDays((current) => {
+      const next = new Set(current)
+      next.delete(id)
+      return next
+    })
+    setPendingRejectDay('')
+    if (!result.ok) {
+      toast(result.message)
+      return
+    }
+    toast('Content Day request rejected', 'success')
+    router.refresh()
+  }
+
+  async function onDeleteConfirmedDay(id: string) {
+    if (deletingDayId) return
+    setDeletingDayId(id)
+    const result = await deleteContentDay({ id })
+    setDeletingDayId('')
+    if (!result.ok) {
+      toast(result.message)
+      return
+    }
+    setDeleteDayTarget(null)
+    toast('Content Day cancelled and removed from calendar', 'success')
     router.refresh()
   }
 
@@ -201,13 +239,15 @@ export function AdminScreen({
         <div className="panel-head">
           <div>
             <div className="eyebrow">Content Day</div>
-            <h2>Dates waiting for confirmation</h2>
+            <h2>Pending requests</h2>
           </div>
         </div>
         {contentDays.length === 0 ? <p className="admin-empty">No Content Day requests yet.</p> : null}
         {contentDays.map((day) => {
           const date = parseDateKey(day.date)
           const confirming = confirmingDays.has(day.id)
+          const rejecting = rejectingDays.has(day.id)
+          const askingReject = pendingRejectDay === day.id
           return (
             <div className="request-row day-request" key={day.id}>
               <div>
@@ -216,9 +256,56 @@ export function AdminScreen({
                   {date ? formatContentDay(date) : day.date} · {contentDayPlans[day.plan].name} · {day.name} · {day.email}
                 </small>
               </div>
-              <button type="button" className="btn primary" disabled={confirming} onClick={() => void onConfirmDay(day.id)}>
-                {confirming ? 'Confirming' : 'Confirm'}
-              </button>
+              <div className="day-request-actions">
+                {askingReject ? (
+                  <>
+                    <button type="button" className="btn danger" disabled={rejecting} onClick={() => void onRejectDay(day.id)}>
+                      {rejecting ? 'Rejecting…' : 'Confirm reject'}
+                    </button>
+                    <button type="button" className="btn" disabled={rejecting} onClick={() => setPendingRejectDay('')}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className="btn primary" disabled={confirming || rejecting} onClick={() => void onConfirmDay(day.id)}>
+                      {confirming ? 'Confirming' : 'Confirm'}
+                    </button>
+                    <button type="button" className="btn danger" disabled={confirming || rejecting} onClick={() => setPendingRejectDay(day.id)}>
+                      Reject
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </section>
+      <section className="card admin-panel">
+        <div className="panel-head">
+          <div>
+            <div className="eyebrow">Content Day</div>
+            <h2>Confirmed Content Days</h2>
+          </div>
+        </div>
+        {confirmedContentDays.length === 0 ? <p className="admin-empty">No confirmed Content Days yet.</p> : null}
+        {confirmedContentDays.map((day) => {
+          const date = parseDateKey(day.date)
+          const deleting = deletingDayId === day.id
+          return (
+            <div className="request-row day-request" key={day.id}>
+              <div>
+                <b>{day.company}</b>
+                <small>
+                  {date ? formatContentDay(date) : day.date} (09:00 to 18:00) · {contentDayPlans[day.plan].name} · {day.name} · {day.email}
+                </small>
+              </div>
+              <div className="day-request-actions">
+                <span className="status published">Confirmed</span>
+                <button type="button" className="btn danger" disabled={deleting} onClick={() => setDeleteDayTarget(day)}>
+                  Cancel / Delete
+                </button>
+              </div>
             </div>
           )
         })}
@@ -370,6 +457,36 @@ export function AdminScreen({
             router.refresh()
           }}
         />
+      ) : null}
+      {deleteDayTarget ? (
+        <div className="admin-confirm-backdrop" role="dialog" aria-modal="true" aria-label="Cancel confirmed Content Day">
+          <div className="admin-confirm-dialog">
+            <span className="eyebrow">Content Day</span>
+            <h3>Cancel confirmed Content Day?</h3>
+            <p>
+              This removes <strong>{deleteDayTarget.company}</strong> on{' '}
+              <strong>{formatContentDay(parseDateKey(deleteDayTarget.date) ?? new Date())}</strong> from Google Calendar, frees the date for new requests, and marks the client&apos;s request as Cancelled.
+            </p>
+            <div className="admin-confirm-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={Boolean(deletingDayId)}
+                onClick={() => setDeleteDayTarget(null)}
+              >
+                Keep booking
+              </button>
+              <button
+                type="button"
+                className="btn danger"
+                disabled={Boolean(deletingDayId)}
+                onClick={() => void onDeleteConfirmedDay(deleteDayTarget.id)}
+              >
+                {deletingDayId ? 'Cancelling…' : 'Cancel / Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   )

@@ -23,7 +23,29 @@ export type ContentDayDraft = {
   company: string
 }
 
-export type ContentDayRequestStatus = 'requested' | 'confirming' | 'confirmed'
+export type ContentDayRequestStatus = 'requested' | 'confirming' | 'confirmed' | 'rejected' | 'cancelled'
+
+export type ClientContentDayStatusTone = 'pending' | 'confirmed' | 'cancelled'
+
+export function clientContentDayStatus(status: ContentDayRequestStatus): {
+  tone: ClientContentDayStatusTone
+  label: 'Pending confirmation' | 'Confirmed' | 'Cancelled'
+} {
+  switch (status) {
+    case 'requested':
+    case 'confirming':
+      return { tone: 'pending', label: 'Pending confirmation' }
+    case 'confirmed':
+      return { tone: 'confirmed', label: 'Confirmed' }
+    case 'rejected':
+    case 'cancelled':
+      return { tone: 'cancelled', label: 'Cancelled' }
+    default: {
+      const unexpected: never = status
+      return unexpected
+    }
+  }
+}
 
 export type ContentDayRequest = {
   id: string
@@ -34,6 +56,8 @@ export type ContentDayRequest = {
   plan: ContentDayPlanId
   date: string
   status: ContentDayRequestStatus
+  eventId?: string
+  updatedAtMs?: number
 }
 
 const fullDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
