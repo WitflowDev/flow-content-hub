@@ -263,6 +263,7 @@
   font-weight:200;
   letter-spacing:.08em;
   text-transform:uppercase;
+  overflow-wrap:break-word;
 }
 .theme-showroom .showroom-hero {
   position:relative;
@@ -292,6 +293,9 @@
 .theme-showroom .showroom-hero-copy {
   position:relative;
   z-index:1;
+  width:100%;
+  max-width:100%;
+  min-width:0;
   text-align:center;
   padding:0 24px 88px;
 }
@@ -302,6 +306,7 @@
   letter-spacing:.4em;
   text-transform:uppercase;
   color:rgba(255,255,255,.6);
+  overflow-wrap:break-word;
 }
 .theme-showroom .showroom-hero-copy p.showroom-hero-note {
   margin:16px auto 0;
@@ -321,6 +326,7 @@
   letter-spacing:.12em;
   text-transform:uppercase;
   line-height:1.05;
+  overflow-wrap:break-word;
 }
 .theme-showroom .showroom-hero-brand {
   margin:14px 0 22px;
@@ -328,6 +334,7 @@
   font-weight:600;
   letter-spacing:.28em;
   color:rgba(255,255,255,.9);
+  overflow-wrap:break-word;
 }
 .theme-showroom .showroom-hero .btn {margin-top:8px}
 .theme-showroom .home-page .day-offer,
@@ -405,6 +412,9 @@
   .theme-showroom .page {padding:84px 20px 44px}
   .theme-showroom .home-page,
   .theme-showroom .collection-detail-page {padding:0 0 44px}
+  .theme-showroom .showroom-hero-copy h1 {font-size:clamp(26px, 5.5vw, 44px);letter-spacing:.08em;line-height:1.1}
+  .theme-showroom .showroom-hero-copy p {letter-spacing:.24em}
+  .theme-showroom .showroom-hero-brand {letter-spacing:.16em}
   .theme-showroom .home-page .day-offer,
   .theme-showroom .home-page .section-head,
   .theme-showroom .home-page .latest-collection,
@@ -422,6 +432,36 @@
   .theme-showroom .collection-body {opacity:1;transform:none}
   .theme-showroom .home-media .media-card:nth-child(n+3),
   .theme-showroom .home-guides .guide-card:nth-child(n+3) {display:block}
+}
+@media (max-width:650px) {
+  .theme-showroom .topbar {height:64px;padding:0 12px}
+  .theme-showroom .page {padding:78px 16px 38px}
+  .theme-showroom .home-page,
+  .theme-showroom .collection-detail-page {padding:0 0 38px}
+  .theme-showroom .showroom-hero {height:auto;min-height:min(72vh, 460px)}
+  .theme-showroom .showroom-hero-copy {padding:88px 16px 40px}
+  .theme-showroom .showroom-hero-copy p {margin-bottom:12px;letter-spacing:.18em}
+  .theme-showroom .showroom-hero-copy p.showroom-hero-note {margin-top:12px;font-size:13px;letter-spacing:.02em}
+  .theme-showroom .showroom-hero-copy h1 {font-size:clamp(22px, 6.2vw, 30px);letter-spacing:.05em;line-height:1.12}
+  .theme-showroom .page-title h1,
+  .theme-showroom .collection-heading h1 {font-size:clamp(22px, 6vw, 28px);letter-spacing:.05em}
+  .theme-showroom .home-page .day-offer,
+  .theme-showroom .home-page .section-head,
+  .theme-showroom .home-page .latest-collection,
+  .theme-showroom .home-page .guide-grid,
+  .theme-showroom .home-page .flow-tip,
+  .theme-showroom .collection-detail-page .section-head,
+  .theme-showroom .collection-detail-page .share-link,
+  .theme-showroom .collection-detail-page .flow-tip,
+  .theme-showroom .collection-detail-page .ig-board,
+  .theme-showroom .collection-detail-page .collection-empty {margin-left:16px;margin-right:16px}
+  .theme-showroom .content-page .library-grid,
+  .theme-showroom .content-page .media-list,
+  .theme-showroom .collections-page .collections-grid {margin-left:-16px;margin-right:-16px}
+  .theme-showroom .media-card-meta {padding:10px 30px 10px 10px}
+  .theme-showroom .collection-body {padding:14px}
+  .theme-showroom .media-card-title {font-size:11px;letter-spacing:.08em}
+  .theme-showroom .collection-body h3 {font-size:15px;letter-spacing:.08em}
 }
 @media (prefers-reduced-motion:reduce) {
   .theme-showroom .showroom-hero > img {animation:none}

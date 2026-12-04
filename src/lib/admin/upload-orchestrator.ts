@@ -1,8 +1,9 @@
 import type { PhotoDraft, ReadyCustomSize } from '@/components/admin/PhotoFormats'
 import type { DraftMap } from '@/components/screens/UploadMaps'
 import { CENTER_CROP, customFormatId, EXPORT_FORMATS, variantFileName, type ExportId } from '@/data/exports'
-import { finishUploadBatch, saveCollectionMaps, savePhotoFrames, setCollectionCover } from '@/lib/admin/content'
+import { finishUploadBatch, saveCollectionMaps, setCollectionCover } from '@/lib/admin/content'
 import { putResumableToDrive } from '@/lib/admin/driveResumablePut'
+import type { PhotoFramesInput } from '@/lib/admin/photo-frames-validation'
 
 export const UPLOAD_SLOTS = 3
 export const FINISH_BATCH_CHUNK = 200
@@ -13,6 +14,7 @@ export type PendingCompletion = {
   fileId: string
   ticket: string
   name: string
+  frames?: PhotoFramesInput
 }
 
 export type FailedUploadItem = {
@@ -58,7 +60,6 @@ export type UploadOrchestratorDeps = {
   putToDrive?: typeof putResumableToDrive
   setCollectionCover?: typeof setCollectionCover
   saveCollectionMaps?: typeof saveCollectionMaps
-  savePhotoFrames?: typeof savePhotoFrames
   finishUploadBatch?: typeof finishUploadBatch
 }
 
@@ -66,13 +67,15 @@ export class CompletionUploadError extends Error {
   readonly fileId: string
   readonly ticket: string
   readonly fileName: string
+  readonly frames?: PhotoFramesInput
 
-  constructor(message: string, details: { fileId: string; ticket: string; fileName: string }) {
+  constructor(message: string, details: { fileId: string; ticket: string; fileName: string; frames?: PhotoFramesInput }) {
     super(message)
     this.name = 'CompletionUploadError'
     this.fileId = details.fileId
     this.ticket = details.ticket
     this.fileName = details.fileName
+    this.frames = details.frames
   }
 }
 
@@ -212,14 +215,23 @@ export async function prepareUpload(
 }
 
 export async function completeUploadedFile(
-  input: { ticket: string; fileId: string },
+  input: { ticket: string; fileId: string; frames?: PhotoFramesInput },
   deps?: UploadOrchestratorDeps,
 ): Promise<{ fileId: string }> {
   const fetchFn = deps?.fetchImpl ?? fetch
+  const payload = input.frames
+    ? {
+        ticket: input.ticket,
+        fileId: input.fileId,
+        formats: input.frames.formats,
+        crops: input.frames.crops,
+        customs: input.frames.customs,
+      }
+    : { ticket: input.ticket, fileId: input.fileId }
   const saved = await fetchFn('/api/admin/uploads/complete', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ticket: input.ticket, fileId: input.fileId }),
+    body: JSON.stringify(payload),
   })
   const savedBody: unknown = await saved.json().catch(() => null)
   if (!saved.ok || !isSavedFile(savedBody)) {
@@ -237,6 +249,7 @@ export async function uploadOne(
     tags: string
     suggestedUse: string
     formats: ExportId[]
+    frames?: PhotoFramesInput
     variant?: { parentId: string; format?: ExportId; customId?: string; customLabel?: string; customWidth?: number; customHeight?: number }
   },
   options?: {
@@ -289,14 +302,15 @@ export async function uploadOne(
     fileId,
     ticket: startedBody.ticket,
     name: input.fileName,
+    ...(input.frames ? { frames: input.frames } : {}),
   })
 
   try {
-    return await completeUploadedFile({ ticket: startedBody.ticket, fileId }, deps)
+    return await completeUploadedFile({ ticket: startedBody.ticket, fileId, frames: input.frames }, deps)
   } catch (error) {
     throw new CompletionUploadError(
       error instanceof Error && error.message ? error.message : 'The file could not be saved to Drive.',
-      { fileId, ticket: startedBody.ticket, fileName: input.fileName },
+      { fileId, ticket: startedBody.ticket, fileName: input.fileName, ...(input.frames ? { frames: input.frames } : {}) },
     )
   }
 }
@@ -314,7 +328,7 @@ export async function finalizeUploadBatch(
 
   for (const item of pending.pendingCompletions) {
     try {
-      await completeUploadedFile({ ticket: item.ticket, fileId: item.fileId }, deps)
+      await completeUploadedFile({ ticket: item.ticket, fileId: item.fileId, frames: item.frames }, deps)
     } catch (error) {
       remainingCompletions.push(item)
       if (!firstError) {
@@ -569,7 +583,6 @@ export async function runSeveralFormatUpload(
 ): Promise<UploadBatchResult> {
   const controller = new AbortController()
   const cleanupSignal = linkAbortSignal(params.signal, controller)
-  const framesFn = deps?.savePhotoFrames ?? savePhotoFrames
   let destinationId = params.destination === 'new' ? '' : params.destination
   const namedCollection = params.destination === 'new' ? params.collectionName : ''
 
@@ -630,6 +643,28 @@ export async function runSeveralFormatUpload(
         const defaultName = names[index] ?? item.photo.file.name
         const mainKey = `main:${index}`
         let primaryId = ''
+        let frames: PhotoFramesInput | undefined
+        if (params.severalMode === 'make') {
+          const crops: Partial<Record<ExportId, { x: number; y: number; zoom: number }>> = {}
+          for (const format of EXPORT_FORMATS) {
+            if (!item.photo.makeFormats.includes(format.id)) continue
+            crops[format.id] = item.photo.cropFrames[format.id] ?? CENTER_CROP
+          }
+          const customs = item.customs.map((custom, customIndex) => ({
+            id: customFormatId(custom.name, customIndex),
+            label: custom.name,
+            width: custom.width,
+            height: custom.height,
+            frame: custom.frame,
+          }))
+          if (item.photo.makeFormats.length > 0 || customs.length > 0) {
+            frames = {
+              formats: item.photo.makeFormats,
+              crops,
+              customs,
+            }
+          }
+        }
         try {
           const saved = await limit(() =>
             uploadOne(
@@ -641,6 +676,7 @@ export async function runSeveralFormatUpload(
                 tags: params.tags,
                 suggestedUse: params.suggestedUse,
                 formats: [],
+                ...(frames ? { frames } : {}),
               },
               {
                 signal: controller.signal,
@@ -668,6 +704,7 @@ export async function runSeveralFormatUpload(
               fileId: error.fileId,
               ticket: error.ticket,
               name: error.fileName,
+              ...(error.frames ? { frames: error.frames } : {}),
             })
           } else {
             failedItems.push({ name: defaultName, reason: message })
@@ -726,40 +763,6 @@ export async function runSeveralFormatUpload(
             break
           }
           case 'make': {
-            const crops: Partial<Record<ExportId, { x: number; y: number; zoom: number }>> = {}
-            for (const format of EXPORT_FORMATS) {
-              if (!item.photo.makeFormats.includes(format.id)) continue
-              crops[format.id] = item.photo.cropFrames[format.id] ?? CENTER_CROP
-            }
-            const customs = item.customs.map((custom, customIndex) => ({
-              id: customFormatId(custom.name, customIndex),
-              label: custom.name,
-              width: custom.width,
-              height: custom.height,
-              frame: custom.frame,
-            }))
-            if (item.photo.makeFormats.length > 0 || customs.length > 0) {
-              try {
-                const savedFrames = await framesFn({
-                  accountId: params.accountId,
-                  fileId: primaryId,
-                  formats: item.photo.makeFormats,
-                  crops,
-                  customs,
-                })
-                if (!savedFrames.ok) {
-                  failedItems.push({ name: `${defaultName} formats`, reason: savedFrames.message })
-                  if (!firstError) firstError = savedFrames.message
-                  controller.abort()
-                }
-              } catch (error) {
-                const message =
-                  error instanceof Error && error.message ? error.message : 'The photo formats could not be saved.'
-                failedItems.push({ name: `${defaultName} formats`, reason: message })
-                if (!firstError) firstError = message
-                controller.abort()
-              }
-            }
             break
           }
           default: {

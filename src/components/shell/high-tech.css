@@ -184,6 +184,7 @@
   font-size:clamp(24px, 2.2vw, 30px);
   line-height:1.15;
   margin:0;
+  overflow-wrap:break-word;
 }
 .theme-high-tech .section-head h2 {font-size:16px;margin:4px 0 0}
 .theme-high-tech .page-title p,
@@ -474,6 +475,7 @@
   background-image:radial-gradient(var(--line) 1px, transparent 1px);
   background-size:16px 16px;
 }
+.theme-high-tech .tech-hero > div {min-width:0;max-width:100%}
 .theme-high-tech .tech-hero p {
   margin:0 0 8px;
   font-size:11px;
@@ -692,4 +694,24 @@
   .theme-high-tech .collection-detail-page .section,
   .theme-high-tech .collection-detail-page .share-link,
   .theme-high-tech .collection-detail-page .flow-tip {margin-left:20px;margin-right:20px}
+}
+@media (max-width:650px) {
+  .theme-high-tech .topbar {padding:0 10px}
+  .theme-high-tech .global-search::after {display:none}
+  .theme-high-tech .page-head {margin-left:-14px;margin-right:-14px;padding:20px 14px}
+  .theme-high-tech .tech-hero {padding:20px 14px;gap:16px}
+  .theme-high-tech .page-title h1,
+  .theme-high-tech .collection-heading h1,
+  .theme-high-tech .tech-hero h1 {font-size:clamp(22px, 6.2vw, 28px)}
+  .theme-high-tech .home-page .day-offer,
+  .theme-high-tech .home-page .section,
+  .theme-high-tech .home-page .latest-collection,
+  .theme-high-tech .home-page .flow-tip,
+  .theme-high-tech .collection-detail-page .section,
+  .theme-high-tech .collection-detail-page .share-link,
+  .theme-high-tech .collection-detail-page .flow-tip {margin-left:14px;margin-right:14px}
+  .theme-high-tech .media-grid,
+  .theme-high-tech .library-grid,
+  .theme-high-tech .collection-assets,
+  .theme-high-tech .collections-grid {gap:12px}
 }

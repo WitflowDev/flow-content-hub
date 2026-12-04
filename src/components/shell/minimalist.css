@@ -351,6 +351,7 @@
   letter-spacing:-.03em;
   text-transform:none;
   line-height:1.05;
+  overflow-wrap:break-word;
 }
 .theme-minimalist .minimal-rule {width:48px;height:0;margin:22px 0;border-bottom:1px solid var(--text)}
 .theme-minimalist .minimal-meta {margin:0;letter-spacing:.12em}
@@ -458,7 +459,9 @@
 .theme-minimalist .content-day-embed .field input:focus,
 .theme-minimalist .content-day-embed .field select:focus {border-color:var(--text);box-shadow:none}
 @media (max-width:900px) {
+  .theme-minimalist .topbar {height:64px;padding:0 16px}
   .theme-minimalist .minimal-hero {padding:56px 20px 36px}
+  .theme-minimalist .minimal-hero h1 {font-size:clamp(28px, 5.5vw, 44px)}
   .theme-minimalist .home-page,
   .theme-minimalist .collection-detail-page {padding-bottom:44px}
   .theme-minimalist .home-page .day-offer,
@@ -471,4 +474,21 @@
   .theme-minimalist .content-page .library-grid,
   .theme-minimalist .content-page .media-list,
   .theme-minimalist .collections-page .collections-grid {margin-left:-20px;margin-right:-20px}
+}
+@media (max-width:650px) {
+  .theme-minimalist .topbar {padding:0 10px}
+  .theme-minimalist .minimal-hero {padding:36px 14px 28px}
+  .theme-minimalist .minimal-hero h1 {font-size:clamp(24px, 7.2vw, 32px)}
+  .theme-minimalist .home-page .day-offer,
+  .theme-minimalist .home-page .section,
+  .theme-minimalist .home-page .latest-collection,
+  .theme-minimalist .home-page .flow-tip,
+  .theme-minimalist .collection-detail-page .section,
+  .theme-minimalist .collection-detail-page .share-link,
+  .theme-minimalist .collection-detail-page .flow-tip {margin-left:14px;margin-right:14px}
+  .theme-minimalist .content-page .library-grid,
+  .theme-minimalist .content-page .media-list,
+  .theme-minimalist .collections-page .collections-grid {margin-left:-14px;margin-right:-14px}
+  .theme-minimalist .btn,
+  .theme-minimalist .search-submit {letter-spacing:.08em}
 }

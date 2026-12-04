@@ -196,6 +196,7 @@
   font-size: clamp(28px, 3vw, 40px);
   line-height: 1.15;
   margin: 8px 0;
+  overflow-wrap: break-word;
 }
 .theme-institutional .section-head h2 {font-size: 22px; margin: 0}
 .theme-institutional .eyebrow,
@@ -414,6 +415,7 @@
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+.theme-institutional .civic-hero > div {min-width: 0; max-width: 100%}
 .theme-institutional .civic-hero p {margin: 0}
 .theme-institutional .civic-hero .civic-hero-note {max-width: 640px; margin-top: 8px}
 .theme-institutional .civic-hero .asset-tag-row {margin-top: 12px}
@@ -499,4 +501,28 @@
   .theme-institutional .collection-detail-page .section,
   .theme-institutional .collection-detail-page .share-link,
   .theme-institutional .collection-detail-page .flow-tip {margin-left: 16px; margin-right: 16px}
+}
+@media (max-width: 650px) {
+  .theme-institutional .topbar {padding: 0 10px}
+  .theme-institutional .icon-btn,
+  .theme-institutional .avatar-btn,
+  .theme-institutional .mobile-menu {width: 36px; height: 36px}
+  .theme-institutional .civic-hero {margin: 14px 14px 8px; padding: 18px 16px; gap: 16px}
+  .theme-institutional .page-head {margin: 0 0 18px; padding: 18px 16px}
+  .theme-institutional .page-title h1,
+  .theme-institutional .collection-heading h1,
+  .theme-institutional .civic-hero h1 {font-size: clamp(24px, 6.5vw, 30px)}
+  .theme-institutional .home-page .day-offer,
+  .theme-institutional .home-page .section,
+  .theme-institutional .home-page .latest-collection,
+  .theme-institutional .home-page .flow-tip,
+  .theme-institutional .collection-detail-page .section,
+  .theme-institutional .collection-detail-page .share-link,
+  .theme-institutional .collection-detail-page .flow-tip {margin-left: 14px; margin-right: 14px}
+  .theme-institutional .media-grid,
+  .theme-institutional .library-grid,
+  .theme-institutional .collection-assets,
+  .theme-institutional .collections-grid {gap: 12px}
+  .theme-institutional .media-card .media-card-meta {padding: 10px 30px 12px 10px}
+  .theme-institutional .media-card-title {font-size: 14px}
 }

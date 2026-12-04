@@ -239,7 +239,7 @@
 .day-landing .calendar-hint strong {color:#747586}
 .day-landing .booking-card > .eyebrow {margin-bottom:13px}
 .day-landing .booking-summary {display:grid;grid-template-columns:1.35fr 1fr;gap:9px;margin-bottom:16px}
-.day-landing .booking-summary > div {border:1px solid var(--line);border-radius:10px;background:#fafafd;padding:12px}
+.day-landing .booking-summary > div {border:1px solid var(--line);border-radius:10px;background:#fafafd;padding:12px;min-width:0}
 .day-landing .booking-summary small {display:block;color:#999aa7;font-size:10px;margin-bottom:5px}
 .day-landing .booking-summary strong {display:block;font-size:13px;letter-spacing:-.02em}
 .day-landing .booking-form {display:grid;gap:10px}
@@ -307,7 +307,7 @@
   .day-landing .container,.day-landing .landing-foot {width:min(calc(100% - 40px),720px)}
   .day-landing .landing-foot-grid {grid-template-columns:1fr;gap:28px}
   .day-landing .header-nav {gap:17px}
-  .day-landing .hero {grid-template-columns:1fr;gap:25px;padding-top:32px}
+  .day-landing .hero {grid-template-columns:minmax(0,1fr);gap:25px;padding-top:32px}
   .day-landing .hero h1 {font-size:48px}
   .day-landing .hero-content > p {max-width:580px}
   .day-landing .section {padding-top:44px}
@@ -338,7 +338,11 @@
   .day-landing .header-nav a {display:block;padding:11px 0;font-size:13px;width:100%}
   .day-landing .header-cta {margin-left:auto;min-height:37px;padding:0 10px;font-size:10.5px;gap:4px}
   .day-landing .menu-toggle {display:grid;place-items:center}
-  .day-landing .hero h1 {font-size:clamp(37px,8.5vw,45px)}
+  .day-landing .hero h1 {font-size:clamp(32px,8.5vw,45px);overflow-wrap:break-word}
+  .day-landing .btn:not(.header-cta) {white-space:normal;text-align:center}
+  .day-landing .package-inclusions span {white-space:normal}
+  .day-landing .booking-summary {grid-template-columns:minmax(0,1fr)}
+  .day-landing .weekdays,.day-landing .calendar-grid {gap:4px}
   .day-landing .section-heading {display:block}
   .day-landing .section-heading p {margin-top:7px}
   .day-landing .feature-grid {grid-template-columns:1fr;gap:10px}

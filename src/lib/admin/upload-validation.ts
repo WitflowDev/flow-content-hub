@@ -1,4 +1,5 @@
 import { exportFormat, isCustomFormatId, parseExportIds, pixelSize, type ExportId } from '@/data/exports'
+import { validatePhotoFrames, type ValidatedPhotoFrames } from '@/lib/admin/photo-frames-validation'
 import { isDriveFileId } from '@/lib/drive/ids'
 
 export type PrepareUploadPayload = {
@@ -32,6 +33,7 @@ export type StartUploadPayload = {
 export type CompleteUploadPayload = {
   ticket: string
   fileId: string
+  frames?: ValidatedPhotoFrames
 }
 
 export function parsePrepareUploadRequest(value: unknown): PrepareUploadPayload | null {
@@ -101,9 +103,23 @@ export function parseCompleteUploadRequest(value: unknown): CompleteUploadPayloa
   if (typeof value.ticket !== 'string' || value.ticket.length === 0 || value.ticket.length > 8000) return null
   if (value.ticket.trim() !== value.ticket || !value.ticket.includes('.')) return null
   if (typeof value.fileId !== 'string' || !isDriveFileId(value.fileId)) return null
+  const hasFrames = value.formats !== undefined || value.crops !== undefined || value.customs !== undefined
+  if (!hasFrames) {
+    return {
+      ticket: value.ticket,
+      fileId: value.fileId,
+    }
+  }
+  const validated = validatePhotoFrames({
+    formats: value.formats,
+    crops: value.crops,
+    customs: value.customs,
+  })
+  if (!validated.ok) return null
   return {
     ticket: value.ticket,
     fileId: value.fileId,
+    frames: validated.value,
   }
 }
 

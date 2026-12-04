@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { POST as completeUploadPost } from '@/app/api/admin/uploads/complete/route'
 import { POST as uploadsPost } from '@/app/api/admin/uploads/route'
-import { finishUploadBatch } from '@/lib/admin/content'
+import { finishUploadBatch, savePhotoFrames } from '@/lib/admin/content'
 import {
   finalizeUploadBatch,
   runSeveralFormatUpload,
@@ -20,7 +20,7 @@ import {
 } from '@/lib/drive/client'
 import { beginOwnedUpload, createOwnedFolder } from '@/lib/drive/owner'
 import { appendCollectionMaps } from '@/lib/drive/publish'
-import { attachAssetVariant, attachCustomVariant, saveAssetCopy } from '@/lib/drive/tags'
+import { attachAssetVariant, attachCustomVariant, saveAssetCopy, saveAssetFrames } from '@/lib/drive/tags'
 import { adminDb } from '@/lib/firebase/admin'
 import { readUserProfile } from '@/lib/firebase/profile'
 import { drainJob } from '@/lib/jobs/loop'
@@ -169,6 +169,7 @@ beforeEach(() => {
   vi.mocked(enqueueJob).mockResolvedValue('sync-library_job')
   vi.mocked(drainJob).mockResolvedValue(undefined as never)
   vi.mocked(saveAssetCopy).mockResolvedValue(undefined)
+  vi.mocked(saveAssetFrames).mockResolvedValue(undefined)
   vi.mocked(attachAssetVariant).mockResolvedValue(undefined)
   vi.mocked(attachCustomVariant).mockResolvedValue(undefined)
 })
@@ -372,7 +373,6 @@ describe('upload orchestrator', () => {
         putToDrive,
         setCollectionCover: vi.fn(),
         saveCollectionMaps: vi.fn(),
-        savePhotoFrames: vi.fn(),
         finishUploadBatch: finishMock,
       },
     )
@@ -557,6 +557,361 @@ describe('runtime payload validation on upload routes', () => {
     )
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toEqual({ ok: true, fileId: FILE_ID_1 })
+    expect(saveAssetFrames).not.toHaveBeenCalled()
+  })
+
+  test('saves formats, crops, and customs inline in /api/admin/uploads/complete when provided', async () => {
+    vi.mocked(readUploadedMedia).mockResolvedValueOnce({
+      id: FILE_ID_1,
+      name: 'hero.jpg',
+      parentId: COLLECTION_FOLDER_ID,
+      mimeType: 'image/jpeg',
+      bytes: 1024,
+    } as never)
+
+    const ticket = sealUploadTicket({
+      uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+      mimeType: 'image/jpeg',
+      size: 1024,
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+      tags: ['campaigns'],
+      suggestedUse: 'Feed',
+      formats: [],
+      fileName: 'hero.jpg',
+      variantParentId: '',
+      variantFormat: null,
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+    })
+
+    const res = await completeUploadPost(
+      new Request('http://localhost/api/admin/uploads/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          ticket,
+          fileId: FILE_ID_1,
+          formats: ['instagram-post', 'story'],
+          crops: {
+            'instagram-post': { x: -0.2, y: 1.4, zoom: 5 },
+            story: { x: 0.4, y: 0.6, zoom: 1.5 },
+          },
+          customs: [
+            {
+              id: 'custom-square-1',
+              label: '  Square  ',
+              width: 1080,
+              height: 1080,
+              frame: { x: 0.5, y: 0.5, zoom: 0.5 },
+            },
+          ],
+        }),
+      }),
+    )
+
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ ok: true, fileId: FILE_ID_1 })
+    expect(saveAssetCopy).toHaveBeenCalledWith(FILE_ID_1, ACCOUNT_ID, ['campaigns'], 'Feed', [])
+    expect(saveAssetFrames).toHaveBeenCalledWith(
+      FILE_ID_1,
+      ACCOUNT_ID,
+      ['instagram-post', 'story'],
+      {
+        'instagram-post': { x: 0, y: 1, zoom: 3 },
+        story: { x: 0.4, y: 0.6, zoom: 1.5 },
+      },
+      [
+        {
+          id: 'custom-square-1',
+          label: 'Square',
+          width: 1080,
+          height: 1080,
+          frame: { x: 0.5, y: 0.5, zoom: 1 },
+        },
+      ],
+    )
+  })
+
+  test('rejects malformed formats, crops, or customs on /api/admin/uploads/complete', async () => {
+    const ticket = sealUploadTicket({
+      uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+      mimeType: 'image/jpeg',
+      size: 1024,
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+      tags: [],
+      suggestedUse: '',
+      formats: [],
+      fileName: 'hero.jpg',
+      variantParentId: '',
+      variantFormat: null,
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+    })
+
+    const badBodies = [
+      { ticket, fileId: FILE_ID_1, formats: 'instagram-post' },
+      { ticket, fileId: FILE_ID_1, formats: ['instagram-post'], crops: {} },
+      { ticket, fileId: FILE_ID_1, formats: ['instagram-post'], crops: { 'instagram-post': { x: Number.NaN, y: 0.5, zoom: 1 } } },
+      { ticket, fileId: FILE_ID_1, formats: [], crops: [], customs: [] },
+      {
+        ticket,
+        fileId: FILE_ID_1,
+        formats: [],
+        crops: {},
+        customs: Array.from({ length: 9 }, (_, index) => ({
+          id: `custom-size-${index + 1}`,
+          label: `Size ${index + 1}`,
+          width: 500,
+          height: 500,
+          frame: { x: 0.5, y: 0.5, zoom: 1 },
+        })),
+      },
+      {
+        ticket,
+        fileId: FILE_ID_1,
+        formats: [],
+        crops: {},
+        customs: [{ id: 'bad-id', label: 'Square', width: 500, height: 500, frame: { x: 0.5, y: 0.5, zoom: 1 } }],
+      },
+      {
+        ticket,
+        fileId: FILE_ID_1,
+        formats: [],
+        crops: {},
+        customs: [{ id: 'custom-square-1', label: 'Square', width: 10, height: 500, frame: { x: 0.5, y: 0.5, zoom: 1 } }],
+      },
+    ]
+
+    for (const body of badBodies) {
+      const res = await completeUploadPost(
+        new Request('http://localhost/api/admin/uploads/complete', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }),
+      )
+      expect(res.status).toBe(400)
+    }
+    expect(saveAssetFrames).not.toHaveBeenCalled()
+  })
+
+  test('rejects formats/crops/customs for video or variant uploads on /api/admin/uploads/complete', async () => {
+    vi.mocked(readUploadedMedia).mockResolvedValueOnce({
+      id: FILE_ID_1,
+      name: 'clip.mp4',
+      parentId: COLLECTION_FOLDER_ID,
+      mimeType: 'video/mp4',
+      bytes: 1024,
+    } as never)
+
+    const videoTicket = sealUploadTicket({
+      uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+      mimeType: 'video/mp4',
+      size: 1024,
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+      tags: [],
+      suggestedUse: '',
+      formats: [],
+      fileName: 'clip.mp4',
+      variantParentId: '',
+      variantFormat: null,
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+    })
+
+    const videoRes = await completeUploadPost(
+      new Request('http://localhost/api/admin/uploads/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          ticket: videoTicket,
+          fileId: FILE_ID_1,
+          formats: ['instagram-post'],
+          crops: { 'instagram-post': { x: 0.5, y: 0.5, zoom: 1 } },
+          customs: [],
+        }),
+      }),
+    )
+    expect(videoRes.status).toBe(400)
+
+    vi.mocked(readUploadedMedia).mockResolvedValueOnce({
+      id: FILE_ID_2,
+      name: 'hero__flowsize__story.jpg',
+      parentId: COLLECTION_FOLDER_ID,
+      mimeType: 'image/jpeg',
+      bytes: 1024,
+    } as never)
+
+    const variantTicket = sealUploadTicket({
+      uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+      mimeType: 'image/jpeg',
+      size: 1024,
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+      tags: [],
+      suggestedUse: '',
+      formats: [],
+      fileName: 'hero__flowsize__story.jpg',
+      variantParentId: FILE_ID_1,
+      variantFormat: 'story',
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+    })
+
+    const variantRes = await completeUploadPost(
+      new Request('http://localhost/api/admin/uploads/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          ticket: variantTicket,
+          fileId: FILE_ID_2,
+          formats: ['instagram-post'],
+          crops: { 'instagram-post': { x: 0.5, y: 0.5, zoom: 1 } },
+          customs: [],
+        }),
+      }),
+    )
+    expect(variantRes.status).toBe(400)
+    expect(saveAssetFrames).not.toHaveBeenCalled()
+  })
+
+  test('runSeveralFormatUpload sends formats/crops/customs in /complete and preserves them on retry', async () => {
+    const putToDrive = vi.fn().mockResolvedValue(FILE_ID_1)
+    const finishMock = vi.fn().mockResolvedValue({ ok: true })
+    const completePayloads: Array<Record<string, unknown>> = []
+    let completeAttempts = 0
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const payload = init?.body ? JSON.parse(String(init.body)) : {}
+      if (url === '/api/admin/uploads' && payload.prepare) {
+        return jsonResponse({ batchToken: 'batch-token', destinationId: COLLECTION_FOLDER_ID })
+      }
+      if (url === '/api/admin/uploads') {
+        return jsonResponse({
+          ticket: 'ticket-make.sig',
+          uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+          mimeType: 'image/jpeg',
+        })
+      }
+      if (url === '/api/admin/uploads/complete') {
+        completePayloads.push(payload)
+        completeAttempts += 1
+        if (completeAttempts <= 2) {
+          return jsonResponse({ error: 'Temporary error' }, 400)
+        }
+        return jsonResponse({ ok: true, fileId: payload.fileId })
+      }
+      return jsonResponse({ error: 'Not found' }, 404)
+    })
+
+    const result = await runSeveralFormatUpload(
+      {
+        accountId: ACCOUNT_ID,
+        destination: COLLECTION_FOLDER_ID,
+        collectionName: '',
+        collectionDescription: '',
+        tags: '',
+        suggestedUse: '',
+        standardNames: false,
+        severalMode: 'make',
+        prepared: [
+          {
+            photo: {
+              key: 'p1',
+              file: makeFile('main.jpg'),
+              url: 'blob:1',
+              readyFiles: {},
+              makeFormats: ['instagram-post'],
+              cropFrames: { 'instagram-post': { x: 0.25, y: 0.75, zoom: 1.5 } },
+              customs: [],
+            },
+            customs: [{ name: 'Square', width: 1080, height: 1080, frame: { x: 0.5, y: 0.5, zoom: 1.2 } }],
+          },
+        ],
+        coverIndex: 0,
+      },
+      {
+        fetchImpl: fetchMock as typeof fetch,
+        putToDrive,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: finishMock,
+      },
+    )
+
+    expect(result.ok).toBe(false)
+    expect(completePayloads).toHaveLength(2)
+    expect(completePayloads[0]).toEqual({
+      ticket: 'ticket-make.sig',
+      fileId: FILE_ID_1,
+      formats: ['instagram-post'],
+      crops: { 'instagram-post': { x: 0.25, y: 0.75, zoom: 1.5 } },
+      customs: [
+        {
+          id: 'custom-square-1',
+          label: 'Square',
+          width: 1080,
+          height: 1080,
+          frame: { x: 0.5, y: 0.5, zoom: 1.2 },
+        },
+      ],
+    })
+
+    if (!result.ok && result.pendingFinalization) {
+      const retried = await finalizeUploadBatch(result.pendingFinalization, {
+        fetchImpl: fetchMock as typeof fetch,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: finishMock,
+      })
+      expect(retried.ok).toBe(true)
+      expect(completePayloads).toHaveLength(3)
+      expect(completePayloads[2]).toEqual(completePayloads[0])
+    }
+  })
+
+  test('savePhotoFrames Server Action continues to work for post-upload manual edits', async () => {
+    vi.mocked(readUploadedMedia).mockResolvedValueOnce({
+      id: FILE_ID_1,
+      name: 'hero.jpg',
+      parentId: COLLECTION_FOLDER_ID,
+      mimeType: 'image/jpeg',
+      bytes: 1024,
+    } as never)
+
+    const result = await savePhotoFrames({
+      accountId: ACCOUNT_ID,
+      fileId: FILE_ID_1,
+      formats: ['story'],
+      crops: { story: { x: 0.3, y: 0.7, zoom: 1.4 } },
+      customs: [],
+    })
+
+    expect(result).toEqual({ ok: true })
+    expect(saveAssetFrames).toHaveBeenCalledWith(
+      FILE_ID_1,
+      ACCOUNT_ID,
+      ['story'],
+      { story: { x: 0.3, y: 0.7, zoom: 1.4 } },
+      [],
+    )
+    expect(enqueueJob).toHaveBeenCalledWith({
+      kind: 'sync-library',
+      folderId: CLIENT_FOLDER_ID,
+      uid: 'admin',
+    })
   })
 })
 

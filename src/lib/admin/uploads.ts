@@ -1,5 +1,7 @@
 import 'server-only'
-import { isCustomFormatId, parseExportIds, pixelSize, type ExportId } from '@/data/exports'
+import { isCustomFormatId, pixelSize, type ExportId } from '@/data/exports'
+import { persistPhotoFrames } from '@/lib/admin/photo-frames'
+import type { ValidatedPhotoFrames } from '@/lib/admin/photo-frames-validation'
 import { parseRole } from '@/lib/auth'
 import { sealBatchTicket, sealUploadTicket, openBatchTicket, openUploadTicket } from '@/lib/admin/upload-ticket'
 import { parseTags } from '@/lib/tags'
@@ -160,7 +162,12 @@ export async function openAdminUpload(
   }
 }
 
-export async function completeAdminUpload(adminUid: string, token: string, fileId: string): Promise<string> {
+export async function completeAdminUpload(
+  adminUid: string,
+  token: string,
+  fileId: string,
+  frames?: ValidatedPhotoFrames,
+): Promise<string> {
   const ticket = openUploadTicket(token, adminUid)
   if (!ticket || !isDriveFileId(fileId)) throw new Error('The file could not be saved to Drive.')
   const media = await readUploadedMedia(fileId)
@@ -170,6 +177,9 @@ export async function completeAdminUpload(adminUid: string, token: string, fileI
   if (media.bytes > 0 && media.bytes !== ticket.size) throw new Error('The file could not be saved to Drive.')
   const variantUpload = Boolean(ticket.variantParentId)
   const customUpload = Boolean(ticket.variantCustomId && ticket.variantCustomLabel)
+  if (variantUpload && frames) {
+    throw new Error('The photo formats could not be saved.')
+  }
   if (variantUpload && ticket.variantFormat) {
     await attachAssetVariant(ticket.variantParentId, ticket.accountId, ticket.variantFormat, {
       fileId,
@@ -193,6 +203,17 @@ export async function completeAdminUpload(adminUid: string, token: string, fileI
     )
   } else if (!variantUpload) {
     await saveAssetCopy(fileId, ticket.accountId, ticket.tags, ticket.suggestedUse, ticket.formats)
+    if (frames) {
+      const savedFrames = await persistPhotoFrames({
+        accountId: ticket.accountId,
+        fileId,
+        formats: frames.formats,
+        crops: frames.crops,
+        customs: frames.customs,
+        verifiedMedia: media,
+      })
+      if (!savedFrames.ok) throw new Error(savedFrames.message)
+    }
   } else {
     throw new Error('The extra format could not be linked to the photo.')
   }

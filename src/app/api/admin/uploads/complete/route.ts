@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const savedId = await completeAdminUpload(admin.uid, parsed.ticket, parsed.fileId)
+    const savedId = await completeAdminUpload(admin.uid, parsed.ticket, parsed.fileId, parsed.frames)
     return NextResponse.json({ ok: true, fileId: savedId })
   } catch (error) {
     const message = error instanceof Error ? error.message : ''

@@ -1,14 +1,15 @@
 'use server'
 
 import { after } from 'next/server'
-import { formatVariantId, isCustomFormatId, parseExportIds, pixelSize, type CropFrame, type ExportId } from '@/data/exports'
+import { formatVariantId } from '@/data/exports'
+import { persistPhotoFrames } from '@/lib/admin/photo-frames'
 import type { AdminCollectionDetail, AdminPost } from '@/lib/admin/types'
 import { requireAdmin } from '@/lib/auth/admin'
 import { parseRole } from '@/lib/auth'
 import { invalidateThumbnail } from '@/lib/drive/cache'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob } from '@/lib/jobs/queue'
-import { isDriveFileId, listContainedMedia, readDirectChildFolder, readFolderName, readUploadedMedia } from '@/lib/drive/client'
+import { isDriveFileId, listContainedMedia, readDirectChildFolder, readFolderName } from '@/lib/drive/client'
 import { lookupStandardStarts } from '@/lib/admin/uploads'
 import { companyFolderName, renameOwnedItem, trashOwnedItem } from '@/lib/drive/owner'
 import {
@@ -21,7 +22,7 @@ import {
   writeCollectionMaps,
   writeCollectionState,
 } from '@/lib/drive/publish'
-import { deleteAssetCopy, readAssetCopy, saveAssetCopy, saveAssetFrames, type StoredCustomCrop } from '@/lib/drive/tags'
+import { deleteAssetCopy, readAssetCopy, saveAssetCopy } from '@/lib/drive/tags'
 import { readUserProfile } from '@/lib/firebase/profile'
 import { syncAccountNotices } from '@/lib/notifications/sync'
 import { readPressLicense, type PressRecord } from '@/lib/press'
@@ -147,57 +148,10 @@ export async function savePhotoFrames(input: {
 }): Promise<Result> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can save photo formats.' }
-  if (!isDriveFileId(input.fileId)) return { ok: false, message: 'That photo could not be found.' }
-  const formats = parseExportIds(input.formats)
-  const crops: Partial<Record<ExportId, CropFrame>> = {}
-  for (const id of formats) {
-    const frame = readCropFrame(input.crops[id])
-    if (!frame) return { ok: false, message: 'Each format needs a visible area.' }
-    crops[id] = frame
-  }
-  if (!Array.isArray(input.customs) || input.customs.length > 8) return { ok: false, message: 'Use at most 8 custom sizes.' }
-  const customs: StoredCustomCrop[] = []
-  for (const custom of input.customs) {
-    if (!isCustomFormatId(custom.id) || customs.some((item) => item.id === custom.id)) {
-      return { ok: false, message: 'Name each custom size.' }
-    }
-    const label = custom.label.trim().slice(0, 40)
-    const width = pixelSize(custom.width)
-    const height = pixelSize(custom.height)
-    const frame = readCropFrame(custom.frame)
-    if (!label || !width || !height || !frame) return { ok: false, message: 'Enter a name, width, and height for each custom size.' }
-    customs.push({ id: custom.id, label, width, height, frame })
-  }
-  const profile = await readUserProfile(input.accountId)
-  const clientFolderId = profile?.driveFolderId ?? ''
-  if (!profile || !clientFolderId || parseRole(profile.role) !== 'client') {
-    return { ok: false, message: 'This account has no Drive folder.' }
-  }
-  const media = await readUploadedMedia(input.fileId)
-  if (!media || !media.mimeType.startsWith('image/') || formatVariantId(media.name)) {
-    return { ok: false, message: 'That photo could not be found.' }
-  }
-  if (media.parentId !== clientFolderId) {
-    const parent = await readDirectChildFolder(clientFolderId, media.parentId)
-    if (!parent) return { ok: false, message: 'That photo could not be found.' }
-  }
-  try {
-    await saveAssetFrames(media.id, input.accountId, formats, crops, customs)
-  } catch (error) {
-    return { ok: false, message: publicMessage(error, 'The photo formats could not be saved.') }
-  }
-  await refreshLibrary(clientFolderId, [media.id])
+  const saved = await persistPhotoFrames(input)
+  if (!saved.ok) return saved
+  await refreshLibrary(saved.clientFolderId, [saved.fileId])
   return { ok: true }
-}
-
-function readCropFrame(value: { x: number; y: number; zoom: number } | undefined): CropFrame | null {
-  if (!value || typeof value.x !== 'number' || typeof value.y !== 'number' || typeof value.zoom !== 'number') return null
-  if (!Number.isFinite(value.x) || !Number.isFinite(value.y) || !Number.isFinite(value.zoom)) return null
-  return {
-    x: Math.min(1, Math.max(0, value.x)),
-    y: Math.min(1, Math.max(0, value.y)),
-    zoom: Math.min(3, Math.max(1, value.zoom)),
-  }
 }
 
 export async function finishUploadBatch(input: { accountId: string; fileIds: string[] }): Promise<Result> {
