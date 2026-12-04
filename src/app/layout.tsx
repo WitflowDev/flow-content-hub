@@ -7,6 +7,12 @@ import '../components/screens/day-landing.css'
 export const metadata: Metadata = {
   title: 'Flow Content Hub',
   description: 'A private library for the photos, films and campaign files Flow creates for your brand.',
+  formatDetection: {
+    telephone: false,
+    date: false,
+    address: false,
+    email: false,
+  },
 }
 
 export const viewport: Viewport = {
