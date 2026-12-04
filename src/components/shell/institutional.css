@@ -304,6 +304,7 @@
   overflow: hidden;
   box-shadow: none;
 }
+.theme-institutional .media-card:has(.kebab-menu) {overflow: visible; z-index: 5}
 .theme-institutional .media-card:hover,
 .theme-institutional .collection-tile:hover {border-color: var(--civic-navy)}
 .theme-institutional .thumb,
@@ -326,6 +327,8 @@
   background: var(--surface);
   color: var(--text);
 }
+.theme-institutional .media-card .media-card-meta {padding: 14px 44px 16px 14px}
+.theme-institutional .media-card .kebab-wrap {top: 10px; right: 10px}
 .theme-institutional .media-card-title,
 .theme-institutional .collection-body h3 {font-size: 18px; line-height: 1.25}
 .theme-institutional .media-card-sub,
@@ -523,6 +526,7 @@
   .theme-institutional .library-grid,
   .theme-institutional .collection-assets,
   .theme-institutional .collections-grid {gap: 12px}
-  .theme-institutional .media-card .media-card-meta {padding: 10px 30px 12px 10px}
+  .theme-institutional .media-card .media-card-meta {padding: 10px 40px 12px 10px}
+  .theme-institutional .media-card .kebab-wrap {top: 8px; right: 8px}
   .theme-institutional .media-card-title {font-size: 14px}
 }

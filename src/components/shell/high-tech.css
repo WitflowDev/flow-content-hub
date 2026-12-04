@@ -364,9 +364,10 @@
   background:var(--surface);
   border:1px solid var(--line);
   border-radius:6px;
-  overflow:visible;
+  overflow:hidden;
   box-shadow:none;
 }
+.theme-high-tech .media-card:has(.kebab-menu) {overflow:visible;z-index:5}
 .theme-high-tech .media-card:hover,
 .theme-high-tech .collection-tile:hover {border-color:var(--line-dark)}
 .theme-high-tech .thumb,
@@ -389,6 +390,8 @@
   border-top:1px solid var(--line);
   color:var(--text);
 }
+.theme-high-tech .media-card .media-card-meta {padding:12px 44px 14px 12px}
+.theme-high-tech .media-card .kebab-wrap {top:8px;right:8px}
 .theme-high-tech .media-card-title,
 .theme-high-tech .collection-body h3 {
   color:var(--text);
@@ -714,4 +717,6 @@
   .theme-high-tech .library-grid,
   .theme-high-tech .collection-assets,
   .theme-high-tech .collections-grid {gap:12px}
+  .theme-high-tech .media-card .media-card-meta {padding:10px 40px 12px 10px}
+  .theme-high-tech .media-card .kebab-wrap {top:6px;right:8px}
 }
