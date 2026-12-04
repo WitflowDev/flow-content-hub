@@ -13,10 +13,10 @@ const MESSAGE_LIMIT = 500
 const BATCH_LIMIT = 400
 const UID_PATTERN = /^[A-Za-z0-9]{10,128}$/
 
-export async function markNotificationsRead(): Promise<void> {
+export async function markNotificationsRead(): Promise<{ ok: true } | { ok: false; message: string }> {
   const user = await getSessionUser()
-  if (!user) return
-  if (await readPreviewTarget()) return
+  if (!user) return { ok: false, message: 'Sign in again to update notifications.' }
+  if (await readPreviewTarget()) return { ok: false, message: 'Notifications cannot be changed while previewing.' }
   const db = adminDb()
   const snap = await db
     .collection('users')
@@ -25,7 +25,7 @@ export async function markNotificationsRead(): Promise<void> {
     .where('readAt', '==', null)
     .select()
     .get()
-  if (snap.empty) return
+  if (snap.empty) return { ok: true }
 
   let batch = db.batch()
   let pending = 0
@@ -39,6 +39,7 @@ export async function markNotificationsRead(): Promise<void> {
     }
   }
   if (pending > 0) await batch.commit()
+  return { ok: true }
 }
 
 export async function sendPromotion(input: { title: string; message: string; audience: string }): Promise<PromotionResult> {

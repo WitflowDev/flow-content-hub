@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, useTransition, type FormEvent } from 'react'
 import { Icon } from '@/components/icons'
 import { ContentDayOffer } from '@/components/feedback/ContentDayOffer'
 import { FlowTip } from '@/components/feedback/FlowTip'
@@ -56,6 +56,7 @@ export function ContentScreen() {
   } = useApp()
   const { clearSelected } = useSelectionActions()
   const { media, collections, preparing, filteredMedia: applyFilters } = useLibrary()
+  const [, startTransition] = useTransition()
   const [year, setYear] = useState('All')
   const [collectionName, setCollectionName] = useState('All')
   const [format, setFormat] = useState<ArchiveFormat>('All')
@@ -86,12 +87,14 @@ export function ContentScreen() {
   const visibleResults = results.slice(0, shown)
 
   function clearFilters() {
-    setSearch('')
-    setContentType('All')
-    setChannel('All')
-    setYear('All')
-    setCollectionName('All')
-    setFormat('All')
+    startTransition(() => {
+      setSearch('')
+      setContentType('All')
+      setChannel('All')
+      setYear('All')
+      setCollectionName('All')
+      setFormat('All')
+    })
     clearSelected()
   }
 
@@ -99,7 +102,9 @@ export function ContentScreen() {
     event.preventDefault()
     const field = event.currentTarget.elements.namedItem('q')
     const query = field instanceof HTMLInputElement ? field.value.trim() : ''
-    setSearch(query)
+    startTransition(() => {
+      setSearch(query)
+    })
     clearSelected()
   }
 

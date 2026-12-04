@@ -1,13 +1,12 @@
 import { Suspense, type ReactNode } from 'react'
 import { redirect } from 'next/navigation'
 import { AppFrame } from '@/components/shell/AppFrame'
-import { LibraryRefresh } from '@/components/shell/LibraryRefresh'
-import { loadDriveLibrary } from '@/lib/drive/library'
 import { ensureUserProfile, type AccountProfile } from '@/lib/firebase/profile'
 import { getFastSessionUser } from '@/lib/firebase/session'
 import { loadAccountNotices } from '@/lib/notifications/sync'
 import { readPreviewTarget } from '@/lib/preview'
 import { resolvePalette, suggestedFlowLogo } from '@/lib/theme-palette'
+import { NotificationsSync } from '@/state/Notifications'
 import type { SessionProfile } from '@/state/Session'
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
@@ -19,18 +18,19 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const session = toSession(viewed, previewTarget !== null, previewTarget ? viewed.email : (user.email ?? profile.email))
 
   return (
-    <Suspense fallback={<LibraryFallback profile={session} />}>
-      <AccountLibrary
-        userId={viewed.id}
-        email={viewed.email}
-        folderId={viewed.driveFolderId}
-        favoriteFileIds={viewed.favoriteFileIds}
-        includeDrafts={previewTarget !== null}
-        profile={session}
-      >
-        {children}
-      </AccountLibrary>
-    </Suspense>
+    <AppFrame
+      profile={session}
+      favoriteFileIds={viewed.favoriteFileIds}
+      noticesSlot={
+        previewTarget ? null : (
+          <Suspense fallback={null}>
+            <AccountNotices />
+          </Suspense>
+        )
+      }
+    >
+      {children}
+    </AppFrame>
   )
 }
 
@@ -52,50 +52,7 @@ function toSession(profile: AccountProfile, preview: boolean, email: string): Se
   }
 }
 
-function LibraryFallback({ profile }: { profile: SessionProfile }) {
-  return (
-    <AppFrame profile={profile} notices={[]} media={[]} collections={[]} favoriteFileIds={[]}>
-      <div className="page">
-        <p className="collection-empty">Loading your library…</p>
-      </div>
-    </AppFrame>
-  )
-}
-
-async function AccountLibrary({
-  userId,
-  email,
-  folderId,
-  favoriteFileIds,
-  includeDrafts,
-  profile,
-  children,
-}: {
-  userId: string
-  email: string | null
-  folderId: string | null
-  favoriteFileIds: string[]
-  includeDrafts: boolean
-  profile: SessionProfile
-  children: ReactNode
-}) {
-  const [driveLibrary, notices] = await Promise.all([
-    loadDriveLibrary(userId, email, folderId, includeDrafts),
-    includeDrafts ? Promise.resolve([]) : loadAccountNotices(),
-  ])
-
-  return (
-    <AppFrame
-      profile={profile}
-      notices={notices}
-      media={driveLibrary.items}
-      collections={driveLibrary.collections}
-      favoriteFileIds={favoriteFileIds}
-      preparing={driveLibrary.preparing}
-    >
-      <LibraryRefresh active={driveLibrary.preparing} />
-      {driveLibrary.preparing ? <p className="collection-empty">Preparing your library…</p> : null}
-      {children}
-    </AppFrame>
-  )
+async function AccountNotices() {
+  const notices = await loadAccountNotices().catch(() => [])
+  return <NotificationsSync notices={notices} />
 }

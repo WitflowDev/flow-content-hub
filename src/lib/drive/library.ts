@@ -2,9 +2,12 @@ import 'server-only'
 import { after } from 'next/server'
 import { formatVariantId } from '@/data/exports'
 import type { Collection, MediaItem, Orientation } from '@/data/types'
+import { FAVORITES_SLUG } from '@/lib/favorites'
+import { ensureUserProfile } from '@/lib/firebase/profile'
+import { getFastSessionUser } from '@/lib/firebase/session'
 import { drainJob } from '@/lib/jobs/loop'
-import { enqueueJob } from '@/lib/jobs/queue'
-import { readLibraryIndex, writeLibraryIndex } from '@/lib/library-index/store'
+import { enqueueJob, readJob } from '@/lib/jobs/queue'
+import { readLibraryIndex, readLibraryIndexMeta, writeLibraryIndex } from '@/lib/library-index/store'
 import { recordMetric } from '@/lib/observe'
 import { embargoActive } from '@/lib/press'
 import { readPreviewTarget } from '@/lib/preview'
@@ -21,6 +24,21 @@ type LibraryView = {
   folderName: string | null
   hasFolder: boolean
   preparing: boolean
+  version: number
+}
+
+export type LibraryStatusView = {
+  status: 'ready' | 'preparing' | 'failed'
+  version: number
+  error: string
+}
+
+export type ViewedAccount = {
+  userId: string
+  email: string | null
+  driveFolderId: string | null
+  favoriteFileIds: string[]
+  includeDrafts: boolean
 }
 
 export type LibrarySnapshot = {
@@ -35,6 +53,44 @@ export type ListedThumb =
   | { status: 'hidden'; listed: false; adminPreview: false }
   | { status: 'visible'; listed: true; link: string | null; version: string; adminPreview: boolean }
 
+export async function loadViewedAccount(): Promise<ViewedAccount | null> {
+  const user = await getFastSessionUser()
+  if (!user) return null
+  const [profile, previewTarget] = await Promise.all([ensureUserProfile(user), readPreviewTarget()])
+  const viewed = previewTarget ?? profile
+  return {
+    userId: viewed.id,
+    email: viewed.email,
+    driveFolderId: viewed.driveFolderId,
+    favoriteFileIds: viewed.favoriteFileIds,
+    includeDrafts: previewTarget !== null,
+  }
+}
+
+export async function readLibraryStatus(
+  folderId: string,
+  options?: { retry?: boolean; uid?: string },
+): Promise<LibraryStatusView> {
+  const [meta, job] = await Promise.all([readLibraryIndexMeta(folderId), readJob(`sync-library_${folderId}`)])
+  if (meta) {
+    return { status: 'ready', version: meta.syncedAt, error: '' }
+  }
+  if (options?.retry && (!job || job.status === 'error')) {
+    const jobId = await enqueueJob({
+      kind: 'sync-library',
+      folderId,
+      uid: options.uid ?? 'user',
+      requestRerunIfRunning: true,
+    })
+    scheduleDrain(jobId)
+    return { status: 'preparing', version: 0, error: '' }
+  }
+  if (job?.status === 'error') {
+    return { status: 'failed', version: 0, error: job.error || 'Your library could not be prepared.' }
+  }
+  return { status: 'preparing', version: 0, error: '' }
+}
+
 export async function loadDriveLibrary(
   userId: string,
   email: string | null | undefined,
@@ -42,7 +98,7 @@ export async function loadDriveLibrary(
   includeDrafts = false,
 ): Promise<LibraryView> {
   const folder = await driveFolderForUser(userId, email, driveFolderId)
-  if (!folder) return { items: [], collections: [], folderName: null, hasFolder: false, preparing: false }
+  if (!folder) return { items: [], collections: [], folderName: null, hasFolder: false, preparing: false, version: 0 }
   const indexed = await readLibraryIndex(folder.id)
   const fresh = indexed !== null && Date.now() - indexed.syncedAt < INDEX_FRESH_MS
   if (!fresh) {
@@ -51,11 +107,137 @@ export async function loadDriveLibrary(
   }
   if (!indexed) {
     recordMetric('library.index.miss')
-    return { items: [], collections: [], folderName: folder.name, hasFolder: true, preparing: true }
+    return { items: [], collections: [], folderName: folder.name, hasFolder: true, preparing: true, version: 0 }
   }
   recordMetric('library.index.hit')
   const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
-  return { items: projected.items, collections: projected.collections, folderName: folder.name, hasFolder: true, preparing: false }
+  return {
+    items: projected.items,
+    collections: projected.collections,
+    folderName: folder.name,
+    hasFolder: true,
+    preparing: false,
+    version: indexed.syncedAt,
+  }
+}
+
+export function toCompactMediaItem(item: MediaItem): MediaItem {
+  return {
+    id: item.id,
+    title: item.title,
+    type: item.type,
+    file: item.file,
+    size: item.size,
+    duration: item.duration,
+    src: item.src,
+    channel: item.channel,
+    tags: item.tags,
+    orientation: item.orientation,
+    collection: item.collection,
+    collectionId: item.collectionId,
+    position: item.position,
+    description: item.description,
+    driveFileId: item.driveFileId,
+    bytes: item.bytes,
+    exports: item.exports,
+    year: item.year,
+    credit: item.credit,
+  }
+}
+
+export async function loadHomeLibrary(account: ViewedAccount): Promise<LibraryView> {
+  const library = await loadDriveLibrary(account.userId, account.email, account.driveFolderId, account.includeDrafts)
+  if (!library.hasFolder || library.preparing) return library
+  const latestItems = library.items.slice(0, 4).map(toCompactMediaItem)
+  const firstCollection = library.collections[0]
+  const byId = new Map(latestItems.map((item) => [item.id, item]))
+  if (firstCollection) {
+    const needed = new Set(firstCollection.cover.slice(0, 3))
+    for (const item of library.items) {
+      if (needed.has(item.id) && !byId.has(item.id)) {
+        byId.set(item.id, toCompactMediaItem(item))
+      }
+    }
+  }
+  return {
+    ...library,
+    items: [...byId.values()],
+    collections: firstCollection ? [firstCollection] : [],
+  }
+}
+
+export async function loadContentLibrary(account: ViewedAccount): Promise<LibraryView> {
+  const library = await loadDriveLibrary(account.userId, account.email, account.driveFolderId, account.includeDrafts)
+  if (!library.hasFolder || library.preparing) return library
+  return {
+    ...library,
+    items: library.items.map(toCompactMediaItem),
+  }
+}
+
+export async function loadCollectionsLibrary(account: ViewedAccount): Promise<LibraryView> {
+  const library = await loadDriveLibrary(account.userId, account.email, account.driveFolderId, account.includeDrafts)
+  if (!library.hasFolder || library.preparing) return library
+  const neededIds = new Set<string>()
+  for (const collection of library.collections) {
+    for (const id of collection.cover) neededIds.add(id)
+  }
+  for (const fileId of account.favoriteFileIds) {
+    neededIds.add(`drive-${fileId}`)
+  }
+  return {
+    ...library,
+    items: library.items.filter((item) => neededIds.has(item.id)).map(toCompactMediaItem),
+  }
+}
+
+export async function loadCollectionDetailLibrary(account: ViewedAccount, slug: string): Promise<LibraryView> {
+  const library = await loadDriveLibrary(account.userId, account.email, account.driveFolderId, account.includeDrafts)
+  if (!library.hasFolder || library.preparing) return library
+  if (slug === FAVORITES_SLUG) {
+    const favSet = new Set(account.favoriteFileIds)
+    return {
+      ...library,
+      items: library.items
+        .filter((item) => Boolean(item.driveFileId && favSet.has(item.driveFileId)))
+        .map(toCompactMediaItem),
+      collections: [],
+    }
+  }
+  const collection = library.collections.find((entry) => entry.slug === slug) ?? null
+  if (!collection) {
+    return { ...library, items: [], collections: [] }
+  }
+  const needed = new Set<string>([...collection.ids, ...collection.cover])
+  for (const map of collection.maps ?? []) {
+    for (const fileId of map.fileIds) needed.add(`drive-${fileId}`)
+  }
+  return {
+    ...library,
+    items: library.items.filter((item) => needed.has(item.id)).map(toCompactMediaItem),
+    collections: [collection],
+  }
+}
+
+export async function loadAssetDetailLibrary(account: ViewedAccount, assetId: string): Promise<LibraryView> {
+  const library = await loadDriveLibrary(account.userId, account.email, account.driveFolderId, account.includeDrafts)
+  if (!library.hasFolder || library.preparing) return library
+  const index = library.items.findIndex((item) => item.id === assetId)
+  if (index === -1) {
+    return { ...library, items: [], collections: [] }
+  }
+  const items: MediaItem[] = []
+  const prev = index > 0 ? library.items[index - 1] : undefined
+  const current = library.items[index]
+  const next = index < library.items.length - 1 ? library.items[index + 1] : undefined
+  if (prev) items.push(toCompactMediaItem(prev))
+  if (current) items.push(current)
+  if (next) items.push(toCompactMediaItem(next))
+  return {
+    ...library,
+    items,
+    collections: [],
+  }
 }
 
 export async function syncLibraryFolder(folderId: string): Promise<void> {

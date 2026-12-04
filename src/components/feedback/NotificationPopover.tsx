@@ -35,7 +35,7 @@ function NotificationItem({ notice }: { notice: AccountNotice }) {
 export function NotificationPopover() {
   const panelRef = useRef<HTMLDivElement>(null)
   const { closeNotifications } = useApp()
-  const { notices, unread, markAllRead } = useNotices()
+  const { notices, unread, marking, markAllRead } = useNotices()
 
   useEffect(() => {
     function onPointerDown(event: PointerEvent) {
@@ -60,8 +60,8 @@ export function NotificationPopover() {
     <div ref={panelRef} className="popover notification-pop" role="dialog" aria-label="Notifications">
       <div className="popover-head">
         <h3>Notifications</h3>
-        <button type="button" className="text-btn" disabled={!unread} onClick={() => void markAllRead()}>
-          Mark all read
+        <button type="button" className="text-btn" disabled={!unread || marking} onClick={() => void markAllRead()}>
+          {marking ? 'Updating…' : 'Mark all read'}
         </button>
       </div>
       {notices.length === 0 ? <p className="notification-empty">No notifications.</p> : null}

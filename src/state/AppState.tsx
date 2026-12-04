@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ChannelFilter, ContentTypeFilter, SortMode, ViewMode } from '@/data/types'
 
@@ -54,6 +54,10 @@ type AppContextValue = AppActionsValue & {
 const AppContext = createContext<AppContextValue | null>(null)
 const AppActionsContext = createContext<AppActionsValue | null>(null)
 const SelectedContext = createContext<Set<string> | null>(null)
+const SelectionStoreContext = createContext<{
+  subscribe: (id: string, listener: () => void) => () => void
+  isSelected: (id: string) => boolean
+} | null>(null)
 const SelectionActionsContext = createContext<{
   toggleSelected: (id: string) => void
   clearSelected: () => void
@@ -75,6 +79,16 @@ export function useSelected(): Set<string> {
   const value = useContext(SelectedContext)
   if (!value) throw new Error('useSelected must be used within AppStateProvider')
   return value
+}
+
+export function useIsSelected(id: string): boolean {
+  const store = useContext(SelectionStoreContext)
+  if (!store) throw new Error('useIsSelected must be used within AppStateProvider')
+  return useSyncExternalStore(
+    useCallback((listener) => store.subscribe(id, listener), [store, id]),
+    useCallback(() => store.isSelected(id), [store, id]),
+    () => false,
+  )
 }
 
 export function useSelectionActions(): { toggleSelected: (id: string) => void; clearSelected: () => void } {
@@ -118,6 +132,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState(false)
   const [selectedService, setSelectedService] = useState('')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const selectedRef = useRef<Set<string>>(selected)
+  selectedRef.current = selected
+  const selectionListenersRef = useRef<Map<string, Set<() => void>>>(new Map())
   const [guide, setGuide] = useState<string | null>(null)
   const [mobileNav, setMobileNav] = useState(false)
   const [toasts, setToasts] = useState<ToastItem[]>([])
@@ -141,16 +158,53 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const toggleNotifications = useCallback(() => setNotifications((current) => !current), [])
   const closeNotifications = useCallback(() => setNotifications(false), [])
 
-  const toggleSelected = useCallback((id: string) => {
-    setSelected((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  const notifySelectionIds = useCallback((ids: Iterable<string>) => {
+    for (const id of ids) {
+      const listeners = selectionListenersRef.current.get(id)
+      if (!listeners) continue
+      for (const listener of listeners) listener()
+    }
   }, [])
 
-  const clearSelected = useCallback(() => setSelected(new Set()), [])
+  const toggleSelected = useCallback(
+    (id: string) => {
+      const next = new Set(selectedRef.current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      selectedRef.current = next
+      setSelected(next)
+      notifySelectionIds([id])
+    },
+    [notifySelectionIds],
+  )
+
+  const clearSelected = useCallback(() => {
+    const prev = selectedRef.current
+    if (prev.size === 0) return
+    const next = new Set<string>()
+    selectedRef.current = next
+    setSelected(next)
+    notifySelectionIds(prev)
+  }, [notifySelectionIds])
+
+  const selectionStore = useMemo(
+    () => ({
+      subscribe: (id: string, listener: () => void) => {
+        let bucket = selectionListenersRef.current.get(id)
+        if (!bucket) {
+          bucket = new Set()
+          selectionListenersRef.current.set(id, bucket)
+        }
+        bucket.add(listener)
+        return () => {
+          bucket.delete(listener)
+          if (bucket.size === 0) selectionListenersRef.current.delete(id)
+        }
+      },
+      isSelected: (id: string) => selectedRef.current.has(id),
+    }),
+    [],
+  )
   const openGuide = useCallback((id: string) => setGuide(id), [])
   const closeGuide = useCallback(() => setGuide(null), [])
   const toggleMobileNav = useCallback(() => setMobileNav((current) => !current), [])
@@ -257,14 +311,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     <AppActionsContext.Provider value={appActions}>
       <AppContext.Provider value={value}>
         <SelectionActionsContext.Provider value={selectionActions}>
-          <SelectedContext.Provider value={selected}>
-            {children}
-            <div id="toast-root" aria-live="polite">
-              {toasts.map((item) => (
-                <ToastMessage key={item.id} item={item} onDone={removeToast} />
-              ))}
-            </div>
-          </SelectedContext.Provider>
+          <SelectionStoreContext.Provider value={selectionStore}>
+            <SelectedContext.Provider value={selected}>
+              {children}
+              <div id="toast-root" aria-live="polite">
+                {toasts.map((item) => (
+                  <ToastMessage key={item.id} item={item} onDone={removeToast} />
+                ))}
+              </div>
+            </SelectedContext.Provider>
+          </SelectionStoreContext.Provider>
         </SelectionActionsContext.Provider>
       </AppContext.Provider>
     </AppActionsContext.Provider>

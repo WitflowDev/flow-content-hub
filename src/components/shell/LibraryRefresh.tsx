@@ -1,54 +1,162 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
-const DELAYS_MS = [4000, 6000, 9000, 14000, 20000]
-const MAX_POLLS = 20
+const DELAYS_MS = [3000, 5000, 8000, 12000, 18000]
+const MAX_POLLS = 24
 
-export function LibraryRefresh({ active }: { active: boolean }) {
+type StatusResponse = {
+  status?: 'ready' | 'preparing' | 'failed'
+  version?: number
+  error?: string
+}
+
+export function LibraryRefresh({ active, version = 0 }: { active: boolean; version?: number }) {
   const router = useRouter()
+  const [failedError, setFailedError] = useState('')
+  const [retrying, setRetrying] = useState(false)
+  const inFlightRef = useRef(false)
+  const abortRef = useRef<AbortController | null>(null)
+  const timerRef = useRef<number | undefined>(undefined)
+  const attemptsRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = undefined
+    }
+  }, [])
+
+  const abortInFlight = useCallback(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    inFlightRef.current = false
+  }, [])
+
+  const checkStatus = useCallback(
+    async (retry = false): Promise<'done' | 'continue' | 'failed'> => {
+      if (inFlightRef.current) return 'continue'
+      inFlightRef.current = true
+      const controller = new AbortController()
+      abortRef.current = controller
+      try {
+        const url = retry ? '/api/library/status?retry=1' : '/api/library/status'
+        const response = await fetch(url, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (!response.ok) return 'continue'
+        const data = (await response.json()) as StatusResponse
+        if (!mountedRef.current) return 'done'
+
+        if (data.status === 'failed') {
+          setFailedError(data.error || 'Your library could not be prepared.')
+          return 'failed'
+        }
+        if (data.status === 'ready' || (typeof data.version === 'number' && data.version > version)) {
+          setFailedError('')
+          router.refresh()
+          return 'done'
+        }
+        return 'continue'
+      } catch {
+        return 'continue'
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null
+        inFlightRef.current = false
+      }
+    },
+    [router, version],
+  )
 
   useEffect(() => {
-    if (!active) return undefined
-    let attempts = 0
-    let timer: number | undefined
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        window.clearTimeout(timer)
-        timer = undefined
-      }
+  useEffect(() => {
+    if (!active) {
+      clearTimer()
+      abortInFlight()
+      setFailedError('')
+      return undefined
     }
 
-    const schedule = () => {
+    attemptsRef.current = 0
+    let stopped = false
+
+    const scheduleNext = () => {
       clearTimer()
-      if (document.hidden || attempts >= MAX_POLLS) return
-      const delay = DELAYS_MS[Math.min(attempts, DELAYS_MS.length - 1)] ?? 20000
-      timer = window.setTimeout(() => {
-        attempts += 1
-        router.refresh()
-        schedule()
+      if (stopped || document.hidden || attemptsRef.current >= MAX_POLLS) return
+      const delay = DELAYS_MS[Math.min(attemptsRef.current, DELAYS_MS.length - 1)] ?? 18000
+      timerRef.current = window.setTimeout(async () => {
+        if (stopped || document.hidden) return
+        attemptsRef.current += 1
+        const outcome = await checkStatus(false)
+        if (outcome === 'continue' && !stopped) scheduleNext()
+        else if (outcome !== 'continue') stopped = true
       }, delay)
     }
 
     const onVisibility = () => {
       if (document.hidden) {
         clearTimer()
-      } else if (attempts < MAX_POLLS) {
-        attempts += 1
-        router.refresh()
-        schedule()
+        abortInFlight()
+      } else if (!stopped && attemptsRef.current < MAX_POLLS) {
+        void checkStatus(false).then((outcome) => {
+          if (outcome === 'continue' && !stopped) scheduleNext()
+          else if (outcome !== 'continue') stopped = true
+        })
       }
     }
 
-    schedule()
+    scheduleNext()
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
+      stopped = true
       clearTimer()
+      abortInFlight()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [active, router])
+  }, [active, abortInFlight, checkStatus, clearTimer])
+
+  async function onRetry() {
+    if (retrying) return
+    setRetrying(true)
+    setFailedError('')
+    attemptsRef.current = 0
+    try {
+      const outcome = await checkStatus(true)
+      if (outcome === 'continue' && !document.hidden) {
+        clearTimer()
+        timerRef.current = window.setTimeout(() => {
+          void checkStatus(false)
+        }, DELAYS_MS[0])
+      }
+    } finally {
+      if (mountedRef.current) setRetrying(false)
+    }
+  }
+
+  if (failedError) {
+    return (
+      <div className="collection-empty">
+        <p>{failedError}</p>
+        <button type="button" className="btn ghost" disabled={retrying} onClick={() => void onRetry()}>
+          {retrying ? 'Retrying…' : 'Try again'}
+        </button>
+      </div>
+    )
+  }
+
+  if (active) {
+    return <p className="collection-empty">Preparing your library…</p>
+  }
 
   return null
 }

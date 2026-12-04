@@ -208,6 +208,22 @@ export async function writeLibraryIndex(
   return { version: committed.version, generation }
 }
 
+export async function readLibraryIndexMeta(
+  folderId: string,
+): Promise<{ syncedAt: number; chunks: number; version: number } | null> {
+  const index = await adminDb().collection('libraryIndex').doc(folderId).get()
+  if (!index.exists) return null
+  const chunks = index.get('chunks')
+  const syncedAt = index.get('syncedAt')
+  const version = index.get('version')
+  if (typeof chunks !== 'number' || chunks < 1 || typeof syncedAt !== 'number' || syncedAt <= 0) return null
+  return {
+    syncedAt,
+    chunks,
+    version: typeof version === 'number' && Number.isFinite(version) ? version : 0,
+  }
+}
+
 export async function readLibraryIndex(folderId: string): Promise<StoredLibrary | null> {
   const cached = indexCache.get(folderId)
   if (cached && cached.expiresAt > Date.now()) return cached.value

@@ -12,19 +12,21 @@ import { SessionProvider, type SessionProfile } from '@/state/Session'
 
 export function AppFrame({
   profile,
-  notices,
-  media,
-  collections,
+  notices = [],
+  media = [],
+  collections = [],
   favoriteFileIds,
   preparing = false,
+  noticesSlot,
   children,
 }: {
   profile: SessionProfile
-  notices: AccountNotice[]
-  media: MediaItem[]
-  collections: Collection[]
+  notices?: AccountNotice[]
+  media?: MediaItem[]
+  collections?: Collection[]
   favoriteFileIds: string[]
   preparing?: boolean
+  noticesSlot?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -33,6 +35,7 @@ export function AppFrame({
       <CatalogProvider media={media} collections={collections} preparing={preparing}>
         <FavoritesProvider fileIds={favoriteFileIds}>
           <NotificationsProvider notices={notices}>
+            {noticesSlot}
             <Shell>{children}</Shell>
           </NotificationsProvider>
         </FavoritesProvider>

@@ -1,13 +1,20 @@
 'use client'
 
-import type { MouseEvent } from 'react'
+import { memo, type MouseEvent } from 'react'
 import { Icon } from '@/components/icons'
-import { useSelected, useSelectionActions } from '@/state/AppState'
+import { useIsSelected, useSelectionActions } from '@/state/AppState'
 
-export function SelectBox({ id, title, variant = 'card' }: { id: string; title?: string; variant?: 'card' | 'list' }) {
-  const selected = useSelected()
+export const SelectBox = memo(function SelectBox({
+  id,
+  title,
+  variant = 'card',
+}: {
+  id: string
+  title?: string
+  variant?: 'card' | 'list'
+}) {
+  const isSelected = useIsSelected(id)
   const { toggleSelected } = useSelectionActions()
-  const isSelected = selected.has(id)
   const className =
     variant === 'list'
       ? isSelected
@@ -34,4 +41,4 @@ export function SelectBox({ id, title, variant = 'card' }: { id: string; title?:
       {isSelected ? <Icon name="check" /> : null}
     </button>
   )
-}
+})
