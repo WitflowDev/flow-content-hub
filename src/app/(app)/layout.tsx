@@ -38,7 +38,7 @@ function toSession(profile: AccountProfile, preview: boolean, email: string): Se
   const palette = resolvePalette(profile.interfaceTheme, profile.themeColors)
   return {
     id: profile.id,
-    name: profile.name.trim() || '',
+    name: profile.name.trim() || profile.companyName.trim() || '',
     email,
     companyName: profile.companyName.trim() || '',
     role: profile.role,

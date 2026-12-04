@@ -63,7 +63,7 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
     await ref.set(
       {
         email: user.email,
-        name: typeof claimed.savedName === 'string' ? claimed.savedName : '',
+        name: typeof claimed.savedName === 'string' && claimed.savedName.trim() ? claimed.savedName.trim() : companyName,
         companyName,
         taxNumber,
         address,
