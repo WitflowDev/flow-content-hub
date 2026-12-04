@@ -99,6 +99,7 @@ function seal(value: UploadTicket | BatchTicket): string {
 }
 
 function unseal(token: string): unknown {
+  if (typeof token !== 'string' || !token) return null
   const splitAt = token.lastIndexOf('.')
   if (splitAt <= 0) return null
   const body = token.slice(0, splitAt)

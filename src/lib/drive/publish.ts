@@ -88,8 +88,22 @@ export async function appendCollectionMaps(folderId: string, maps: ContentMapRec
   const ref = db.collection('collections').doc(folderId)
   await db.runTransaction(async (tx) => {
     const existing = await tx.get(ref)
-    const next = [...storedMaps(existing.get('maps')), ...maps].slice(0, 12)
-    tx.set(ref, { maps: next, driveFolderId: folderId }, { merge: true })
+    const merged = [...storedMaps(existing.get('maps'))]
+    const indexByKey = new Map<string, number>()
+    for (let index = 0; index < merged.length; index += 1) {
+      indexByKey.set(merged[index].fileIds.join(','), index)
+    }
+    for (const map of maps) {
+      const key = map.fileIds.join(',')
+      const existingIndex = indexByKey.get(key)
+      if (existingIndex !== undefined) {
+        merged[existingIndex] = map
+      } else {
+        indexByKey.set(key, merged.length)
+        merged.push(map)
+      }
+    }
+    tx.set(ref, { maps: merged.slice(0, 12), driveFolderId: folderId }, { merge: true })
   })
 }
 

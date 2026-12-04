@@ -203,10 +203,16 @@ function readCropFrame(value: { x: number; y: number; zoom: number } | undefined
 export async function finishUploadBatch(input: { accountId: string; fileIds: string[] }): Promise<Result> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can upload.' }
+  if (!input || typeof input !== 'object' || typeof input.accountId !== 'string') {
+    return { ok: false, message: 'The library could not be refreshed.' }
+  }
   if (!isAccountId(input.accountId) || !Array.isArray(input.fileIds) || input.fileIds.length > 200) {
     return { ok: false, message: 'The library could not be refreshed.' }
   }
-  const fileIds = input.fileIds.filter((fileId) => isDriveFileId(fileId))
+  const fileIds = [...new Set(input.fileIds.filter((fileId): fileId is string => typeof fileId === 'string' && isDriveFileId(fileId)))]
+  if (input.fileIds.length > 0 && fileIds.length === 0) {
+    return { ok: false, message: 'The library could not be refreshed.' }
+  }
   const profile = await readUserProfile(input.accountId)
   const clientFolderId = profile?.driveFolderId ?? ''
   if (!profile || !clientFolderId || parseRole(profile.role) !== 'client') {
@@ -332,6 +338,15 @@ export async function setCollectionCover(input: {
 }): Promise<Result> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can choose a cover.' }
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    typeof input.accountId !== 'string' ||
+    typeof input.folderId !== 'string' ||
+    typeof input.fileId !== 'string'
+  ) {
+    return { ok: false, message: 'Choose a file from this collection.' }
+  }
   const located = await locateCollection(input.accountId, input.folderId)
   if (!located.ok) return located
   const file = located.files.find((item) => item.id === input.fileId)
@@ -368,6 +383,15 @@ export async function saveCollectionMaps(input: {
 }): Promise<Result> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can save a content map.' }
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    typeof input.accountId !== 'string' ||
+    typeof input.folderId !== 'string' ||
+    !Array.isArray(input.maps)
+  ) {
+    return { ok: false, message: 'Each content map needs at least two files from this upload.' }
+  }
   const located = await locateCollection(input.accountId, input.folderId)
   if (!located.ok) return located
   const maps = readMaps(input.maps, new Set(located.files.map((file) => file.id)), 8)

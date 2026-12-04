@@ -3,7 +3,15 @@ import { isCustomFormatId, parseExportIds, pixelSize, type ExportId } from '@/da
 import { parseRole } from '@/lib/auth'
 import { sealBatchTicket, sealUploadTicket, openBatchTicket, openUploadTicket } from '@/lib/admin/upload-ticket'
 import { parseTags } from '@/lib/tags'
-import { fileBelongsToFolder, isDriveFileId, listClientFolder, readDirectChildFolder, readFolderName, readUploadedMedia } from '@/lib/drive/client'
+import {
+  fileBelongsToFolder,
+  isDriveFileId,
+  listClientFolder,
+  listContainedMedia,
+  readDirectChildFolder,
+  readFolderName,
+  readUploadedMedia,
+} from '@/lib/drive/client'
 import { beginOwnedUpload, companyFolderName, createOwnedFolder } from '@/lib/drive/owner'
 import { writeCollectionState } from '@/lib/drive/publish'
 import { attachAssetVariant, attachCustomVariant, saveAssetCopy } from '@/lib/drive/tags'
@@ -34,6 +42,7 @@ export type UploadSession = {
 export type PreparedUpload = {
   batchToken: string
   destinationId: string
+  standardStarts?: { photo: number; video: number }
 }
 
 export async function prepareAdminUpload(
@@ -43,9 +52,10 @@ export async function prepareAdminUpload(
     destinationId: string
     collectionName: string
     collectionDescription: string
+    includeStandardStarts?: boolean
   },
 ): Promise<PreparedUpload> {
-  const located = await resolveClientDestination(input)
+  const located = await resolveClientDestination(input, input.includeStandardStarts === true)
   return {
     destinationId: located.destinationId,
     batchToken: sealBatchTicket({
@@ -54,6 +64,7 @@ export async function prepareAdminUpload(
       clientFolderId: located.clientFolderId,
       destinationId: located.destinationId,
     }),
+    ...(located.standardStarts ? { standardStarts: located.standardStarts } : {}),
   }
 }
 
@@ -188,12 +199,15 @@ export async function completeAdminUpload(adminUid: string, token: string, fileI
   return fileId
 }
 
-async function resolveClientDestination(input: {
-  accountId: string
-  destinationId: string
-  collectionName: string
-  collectionDescription: string
-}): Promise<{ clientFolderId: string; destinationId: string }> {
+async function resolveClientDestination(
+  input: {
+    accountId: string
+    destinationId: string
+    collectionName: string
+    collectionDescription: string
+  },
+  includeStandardStarts = false,
+): Promise<{ clientFolderId: string; destinationId: string; standardStarts?: { photo: number; video: number } }> {
   if (!isAccountId(input.accountId)) throw new Error('Choose a client account.')
   const profile = await readUserProfile(input.accountId)
   const clientFolderId = profile?.driveFolderId ?? ''
@@ -201,14 +215,19 @@ async function resolveClientDestination(input: {
     throw new Error('This account has no Drive folder.')
   }
   await readFolderName(clientFolderId)
-  const destinationId = await destinationFolder(
+  const destination = await destinationFolder(
     clientFolderId,
     input.accountId,
     input.destinationId,
     input.collectionName,
     input.collectionDescription,
+    includeStandardStarts,
   )
-  return { clientFolderId, destinationId }
+  return {
+    clientFolderId,
+    destinationId: destination.destinationId,
+    ...(destination.standardStarts ? { standardStarts: destination.standardStarts } : {}),
+  }
 }
 
 function uploadOrigin(value: string): string {
@@ -228,22 +247,49 @@ async function destinationFolder(
   destinationId: string,
   collectionName: string,
   collectionDescription: string,
-): Promise<string> {
+  includeStandardStarts = false,
+): Promise<{ destinationId: string; standardStarts?: { photo: number; video: number } }> {
   if (destinationId) {
     if (!isDriveFileId(destinationId)) throw new Error('That collection is not in this client folder.')
-    if (destinationId === clientFolderId) return clientFolderId
+    if (destinationId === clientFolderId) {
+      if (!includeStandardStarts) return { destinationId: clientFolderId }
+      const listed = await listClientFolder(clientFolderId)
+      return {
+        destinationId: clientFolderId,
+        standardStarts: nextStandardNumbers(listed.files.filter((file) => file.collectionId === null)),
+      }
+    }
     const child = await readDirectChildFolder(clientFolderId, destinationId)
     if (!child) throw new Error('That collection is not in this client folder.')
-    return child.id
+    if (!includeStandardStarts) return { destinationId: child.id }
+    const files = await listContainedMedia(child.id)
+    return {
+      destinationId: child.id,
+      standardStarts: nextStandardNumbers(files),
+    }
   }
 
   const trimmed = collectionName.trim()
-  if (!trimmed) return clientFolderId
+  if (!trimmed) {
+    if (!includeStandardStarts) return { destinationId: clientFolderId }
+    const listed = await listClientFolder(clientFolderId)
+    return {
+      destinationId: clientFolderId,
+      standardStarts: nextStandardNumbers(listed.files.filter((file) => file.collectionId === null)),
+    }
+  }
   const name = companyFolderName(trimmed)
   if (!name) throw new Error('Enter a collection name.')
   const listed = await listClientFolder(clientFolderId)
   const existing = listed.collections.find((collection) => sameName(collection.name, name))
-  if (existing) return existing.id
+  if (existing) {
+    return {
+      destinationId: existing.id,
+      ...(includeStandardStarts
+        ? { standardStarts: nextStandardNumbers(listed.files.filter((file) => file.collectionId === existing.id)) }
+        : {}),
+    }
+  }
 
   const created = await createOwnedFolder(clientFolderId, name)
   await writeCollectionState({
@@ -254,7 +300,10 @@ async function destinationFolder(
     description: collectionDescription,
     tags: [],
   })
-  return created.id
+  return {
+    destinationId: created.id,
+    ...(includeStandardStarts ? { standardStarts: { photo: 1, video: 1 } } : {}),
+  }
 }
 
 export async function lookupStandardStarts(input: {

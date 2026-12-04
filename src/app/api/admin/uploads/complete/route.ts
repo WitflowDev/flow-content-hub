@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { completeAdminUpload } from '@/lib/admin/uploads'
+import { parseCompleteUploadRequest } from '@/lib/admin/upload-validation'
 import { requireAdmin } from '@/lib/auth/admin'
-import { isDriveFileId } from '@/lib/drive/ids'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -16,18 +16,14 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: 'The file could not be saved to Drive.' }, { status: 400 })
   }
-  if (!body || typeof body !== 'object') {
-    return NextResponse.json({ error: 'The file could not be saved to Drive.' }, { status: 400 })
-  }
-  const record = body as Record<string, unknown>
-  const token = typeof record.ticket === 'string' ? record.ticket : ''
-  const fileId = typeof record.fileId === 'string' ? record.fileId : ''
-  if (!token || token.length > 8000 || !isDriveFileId(fileId)) {
+
+  const parsed = parseCompleteUploadRequest(body)
+  if (!parsed) {
     return NextResponse.json({ error: 'The file could not be saved to Drive.' }, { status: 400 })
   }
 
   try {
-    const savedId = await completeAdminUpload(admin.uid, token, fileId)
+    const savedId = await completeAdminUpload(admin.uid, parsed.ticket, parsed.fileId)
     return NextResponse.json({ ok: true, fileId: savedId })
   } catch (error) {
     const message = error instanceof Error ? error.message : ''

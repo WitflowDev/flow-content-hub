@@ -1,0 +1,630 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { POST as completeUploadPost } from '@/app/api/admin/uploads/complete/route'
+import { POST as uploadsPost } from '@/app/api/admin/uploads/route'
+import { finishUploadBatch } from '@/lib/admin/content'
+import {
+  finalizeUploadBatch,
+  runSeveralFormatUpload,
+  runSingleFormatUpload,
+} from '@/lib/admin/upload-orchestrator'
+import { sealUploadTicket } from '@/lib/admin/upload-ticket'
+import { completeAdminUpload, prepareAdminUpload } from '@/lib/admin/uploads'
+import { requireAdmin } from '@/lib/auth/admin'
+import {
+  fileBelongsToFolder,
+  listClientFolder,
+  listContainedMedia,
+  readDirectChildFolder,
+  readFolderName,
+  readUploadedMedia,
+} from '@/lib/drive/client'
+import { beginOwnedUpload, createOwnedFolder } from '@/lib/drive/owner'
+import { appendCollectionMaps } from '@/lib/drive/publish'
+import { attachAssetVariant, attachCustomVariant, saveAssetCopy } from '@/lib/drive/tags'
+import { adminDb } from '@/lib/firebase/admin'
+import { readUserProfile } from '@/lib/firebase/profile'
+import { drainJob } from '@/lib/jobs/loop'
+import { enqueueJob } from '@/lib/jobs/queue'
+import { syncAccountNotices } from '@/lib/notifications/sync'
+
+vi.mock('server-only', () => ({}))
+vi.mock('next/server', () => ({
+  after: vi.fn((fn: () => void) => fn()),
+  NextResponse: {
+    json: (body: unknown, init?: { status?: number }) =>
+      new Response(JSON.stringify(body), {
+        status: init?.status ?? 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  },
+}))
+vi.mock('@/lib/auth/admin', () => ({
+  requireAdmin: vi.fn(),
+}))
+vi.mock('@/lib/firebase/profile', () => ({
+  readUserProfile: vi.fn(),
+}))
+vi.mock('@/lib/drive/cache', () => ({
+  invalidateThumbnail: vi.fn(),
+}))
+vi.mock('@/lib/drive/client', () => ({
+  isDriveFileId: (value: string) => /^[A-Za-z0-9_-]{10,128}$/.test(value),
+  fileBelongsToFolder: vi.fn(),
+  listClientFolder: vi.fn(),
+  listContainedMedia: vi.fn(),
+  readDirectChildFolder: vi.fn(),
+  readFolderName: vi.fn(),
+  readUploadedMedia: vi.fn(),
+}))
+vi.mock('@/lib/drive/owner', () => ({
+  beginOwnedUpload: vi.fn(),
+  companyFolderName: (value: string) => value.trim().slice(0, 120),
+  createOwnedFolder: vi.fn(),
+}))
+vi.mock('@/lib/drive/tags', () => ({
+  attachAssetVariant: vi.fn(),
+  attachCustomVariant: vi.fn(),
+  deleteAssetCopy: vi.fn(),
+  readAssetCopy: vi.fn(),
+  saveAssetCopy: vi.fn(),
+  saveAssetFrames: vi.fn(),
+}))
+vi.mock('@/lib/firebase/admin', () => ({
+  adminDb: vi.fn(),
+}))
+vi.mock('@/lib/notifications/sync', () => ({
+  syncAccountNotices: vi.fn(),
+}))
+vi.mock('@/lib/jobs/queue', () => ({
+  enqueueJob: vi.fn(),
+}))
+vi.mock('@/lib/jobs/loop', () => ({
+  drainJob: vi.fn(),
+}))
+
+const ADMIN_UID = 'adminUser1234567890'
+const ACCOUNT_ID = 'clientAcc1234567890'
+const CLIENT_FOLDER_ID = 'clientFolder1234567890'
+const COLLECTION_FOLDER_ID = 'collectionFolder123456'
+const FILE_ID_1 = 'driveFileId_1111111111'
+const FILE_ID_2 = 'driveFileId_2222222222'
+const FILE_ID_3 = 'driveFileId_3333333333'
+
+function makeInMemoryDb() {
+  const store = new Map<string, Record<string, unknown>>()
+  const makeDocRef = (path: string) => ({
+    get: async () => {
+      const data = store.get(path)
+      return {
+        exists: Boolean(data),
+        id: path.split('/').pop() ?? '',
+        get: (field: string) => data?.[field],
+      }
+    },
+    set: async (payload: Record<string, unknown>, options?: { merge?: boolean }) => {
+      if (options?.merge) {
+        store.set(path, { ...(store.get(path) ?? {}), ...payload })
+      } else {
+        store.set(path, { ...payload })
+      }
+    },
+    delete: async () => {
+      store.delete(path)
+    },
+  })
+
+  return {
+    store,
+    db: {
+      collection: (name: string) => ({
+        doc: (id: string) => makeDocRef(`${name}/${id}`),
+      }),
+      runTransaction: async <T>(fn: (tx: { get: (ref: ReturnType<typeof makeDocRef>) => ReturnType<ReturnType<typeof makeDocRef>['get']>; set: (ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>, options?: { merge?: boolean }) => void }) => Promise<T>) => {
+        const tx = {
+          get: (ref: ReturnType<typeof makeDocRef>) => ref.get(),
+          set: (ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>, options?: { merge?: boolean }) => {
+            void ref.set(data, options)
+          },
+        }
+        return fn(tx)
+      },
+    },
+  }
+}
+
+function makeFile(name: string, type = 'image/jpeg', size = 1024): File {
+  const file = new File(['x'.repeat(size)], name, { type })
+  return file
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'test-upload-ticket-secret-123456'
+
+  const mem = makeInMemoryDb()
+  vi.mocked(adminDb).mockReturnValue(mem.db as never)
+  vi.mocked(requireAdmin).mockResolvedValue({ uid: ADMIN_UID, email: 'admin@example.com' } as never)
+  vi.mocked(readUserProfile).mockResolvedValue({
+    email: 'client@example.com',
+    name: 'Client',
+    companyName: 'Acme',
+    role: 'client',
+    driveFolderId: CLIENT_FOLDER_ID,
+  } as never)
+  vi.mocked(readFolderName).mockResolvedValue('Acme')
+  vi.mocked(readDirectChildFolder).mockResolvedValue({ id: COLLECTION_FOLDER_ID, name: 'Summer' })
+  vi.mocked(listContainedMedia).mockResolvedValue([])
+  vi.mocked(listClientFolder).mockResolvedValue({ collections: [], files: [] } as never)
+  vi.mocked(createOwnedFolder).mockResolvedValue({ id: COLLECTION_FOLDER_ID, name: 'Summer' })
+  vi.mocked(fileBelongsToFolder).mockResolvedValue(true)
+  vi.mocked(beginOwnedUpload).mockResolvedValue('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1')
+  vi.mocked(syncAccountNotices).mockResolvedValue(undefined)
+  vi.mocked(enqueueJob).mockResolvedValue('sync-library_job')
+  vi.mocked(drainJob).mockResolvedValue(undefined as never)
+  vi.mocked(saveAssetCopy).mockResolvedValue(undefined)
+  vi.mocked(attachAssetVariant).mockResolvedValue(undefined)
+  vi.mocked(attachCustomVariant).mockResolvedValue(undefined)
+})
+
+describe('upload orchestrator', () => {
+  test('never returns ok: true when finalization fails and allows retry without re-uploading', async () => {
+    const onUploaded = vi.fn()
+    const putToDrive = vi.fn().mockResolvedValue(FILE_ID_1)
+    const finishMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, message: 'Index busy' })
+      .mockResolvedValueOnce({ ok: true })
+    const coverMock = vi.fn().mockResolvedValue({ ok: true })
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const payload = init?.body ? JSON.parse(String(init.body)) : {}
+      if (url === '/api/admin/uploads' && payload.prepare) {
+        return jsonResponse({ batchToken: 'batch-token', destinationId: COLLECTION_FOLDER_ID })
+      }
+      if (url === '/api/admin/uploads') {
+        return jsonResponse({
+          ticket: 'ticket.sig',
+          uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+          mimeType: 'image/jpeg',
+        })
+      }
+      if (url === '/api/admin/uploads/complete') {
+        return jsonResponse({ ok: true, fileId: payload.fileId })
+      }
+      return jsonResponse({ error: 'Not found' }, 404)
+    })
+
+    const result = await runSingleFormatUpload(
+      {
+        accountId: ACCOUNT_ID,
+        destination: 'new',
+        collectionName: 'Summer',
+        collectionDescription: '',
+        tags: 'campaigns',
+        suggestedUse: '',
+        useMode: 'shared',
+        fileUses: [],
+        standardNames: false,
+        picked: [makeFile('hero.jpg')],
+        maps: [],
+        coverIndex: 0,
+      },
+      {
+        fetchImpl: fetchMock as typeof fetch,
+        putToDrive,
+        setCollectionCover: coverMock,
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: finishMock,
+      },
+    )
+
+    if (result.ok) onUploaded()
+
+    expect(onUploaded).not.toHaveBeenCalled()
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.status).toBe('finalization_failed')
+      expect(result.uploadedIds).toEqual([FILE_ID_1])
+      expect(result.finalizationOk).toBe(false)
+      expect(result.finalizationError).toBe('Index busy')
+      expect(result.pendingFinalization).not.toBeNull()
+
+      const retried = await finalizeUploadBatch(result.pendingFinalization!, {
+        fetchImpl: fetchMock as typeof fetch,
+        setCollectionCover: coverMock,
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: finishMock,
+      })
+      expect(retried.ok).toBe(true)
+      expect(putToDrive).toHaveBeenCalledTimes(1)
+      expect(coverMock).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  test('tracks partial uploadedIds via Promise.allSettled and surfaces partial finalization errors', async () => {
+    const putToDrive = vi.fn(async (file: File) => {
+      if (file.name === 'a.jpg') return FILE_ID_1
+      if (file.name === 'b.jpg') throw new Error('Network dropped')
+      return FILE_ID_3
+    })
+    const finishMock = vi.fn().mockResolvedValue({ ok: false, message: 'Firestore unavailable' })
+    const saveMapsMock = vi.fn()
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const payload = init?.body ? JSON.parse(String(init.body)) : {}
+      if (url === '/api/admin/uploads' && payload.prepare) {
+        return jsonResponse({ batchToken: 'batch-token', destinationId: COLLECTION_FOLDER_ID })
+      }
+      if (url === '/api/admin/uploads') {
+        return jsonResponse({
+          ticket: `ticket-${payload.fileName}.sig`,
+          uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+          mimeType: 'image/jpeg',
+        })
+      }
+      if (url === '/api/admin/uploads/complete') {
+        return jsonResponse({ ok: true, fileId: payload.fileId })
+      }
+      return jsonResponse({ error: 'Not found' }, 404)
+    })
+
+    const result = await runSingleFormatUpload(
+      {
+        accountId: ACCOUNT_ID,
+        destination: COLLECTION_FOLDER_ID,
+        collectionName: '',
+        collectionDescription: '',
+        tags: '',
+        suggestedUse: '',
+        useMode: 'shared',
+        fileUses: [],
+        standardNames: false,
+        picked: [makeFile('a.jpg'), makeFile('b.jpg'), makeFile('c.jpg')],
+        maps: [{ id: 'map-1', order: [0, 1], description: 'Carousel' }],
+        coverIndex: 0,
+      },
+      {
+        fetchImpl: fetchMock as typeof fetch,
+        putToDrive,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: saveMapsMock,
+        finishUploadBatch: finishMock,
+      },
+    )
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.status).toBe('partial')
+      expect(result.uploadedIds).toContain(FILE_ID_1)
+      expect(result.failedItems.some((item) => item.name === 'b.jpg')).toBe(true)
+      expect(result.finalizationOk).toBe(false)
+      expect(result.finalizationError).toBe('Firestore unavailable')
+      expect(result.pendingFinalization?.completeBatch).toBe(false)
+      expect(saveMapsMock).not.toHaveBeenCalled()
+    }
+  })
+
+  test('retains uploaded fileId when /complete fails and retries completion in finalizeUploadBatch', async () => {
+    const putToDrive = vi.fn().mockResolvedValue(FILE_ID_1)
+    const finishMock = vi.fn().mockResolvedValue({ ok: true })
+    let completeAttempts = 0
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const payload = init?.body ? JSON.parse(String(init.body)) : {}
+      if (url === '/api/admin/uploads' && payload.prepare) {
+        return jsonResponse({ batchToken: 'batch-token', destinationId: COLLECTION_FOLDER_ID })
+      }
+      if (url === '/api/admin/uploads') {
+        return jsonResponse({
+          ticket: 'ticket-1.sig',
+          uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+          mimeType: 'image/jpeg',
+        })
+      }
+      if (url === '/api/admin/uploads/complete') {
+        completeAttempts += 1
+        if (completeAttempts <= 2) {
+          return jsonResponse({ error: 'Temporary Drive read error' }, 400)
+        }
+        return jsonResponse({ ok: true, fileId: payload.fileId })
+      }
+      return jsonResponse({ error: 'Not found' }, 404)
+    })
+
+    const result = await runSeveralFormatUpload(
+      {
+        accountId: ACCOUNT_ID,
+        destination: COLLECTION_FOLDER_ID,
+        collectionName: '',
+        collectionDescription: '',
+        tags: '',
+        suggestedUse: '',
+        standardNames: false,
+        severalMode: 'ready',
+        prepared: [
+          {
+            photo: {
+              key: 'p1',
+              file: makeFile('main.jpg'),
+              url: 'blob:1',
+              readyFiles: {},
+              makeFormats: [],
+              cropFrames: {},
+              customs: [],
+            },
+            customs: [],
+          },
+        ],
+        coverIndex: 0,
+      },
+      {
+        fetchImpl: fetchMock as typeof fetch,
+        putToDrive,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        savePhotoFrames: vi.fn(),
+        finishUploadBatch: finishMock,
+      },
+    )
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.uploadedIds).toEqual([FILE_ID_1])
+      expect(result.pendingFinalization?.pendingCompletions).toHaveLength(1)
+
+      const retried = await finalizeUploadBatch(result.pendingFinalization!, {
+        fetchImpl: fetchMock as typeof fetch,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: finishMock,
+      })
+      expect(retried.ok).toBe(true)
+      expect(retried.pending.pendingCompletions).toHaveLength(0)
+    }
+  })
+})
+
+describe('single-pass Drive prepare with standard names', () => {
+  test('lists client folder only once for a brand-new collection', async () => {
+    vi.mocked(listClientFolder).mockResolvedValue({ collections: [], files: [] } as never)
+
+    const prepared = await prepareAdminUpload(ADMIN_UID, {
+      accountId: ACCOUNT_ID,
+      destinationId: '',
+      collectionName: 'Autumn Launch',
+      collectionDescription: 'Desc',
+      includeStandardStarts: true,
+    })
+
+    expect(listClientFolder).toHaveBeenCalledTimes(1)
+    expect(createOwnedFolder).toHaveBeenCalledTimes(1)
+    expect(prepared.destinationId).toBe(COLLECTION_FOLDER_ID)
+    expect(prepared.standardStarts).toEqual({ photo: 1, video: 1 })
+  })
+
+  test('lists client folder only once for an existing named collection and computes next numbers', async () => {
+    vi.mocked(listClientFolder).mockResolvedValue({
+      collections: [{ id: COLLECTION_FOLDER_ID, name: 'Autumn Launch' }],
+      files: [
+        { id: FILE_ID_1, name: 'Photo #2.jpg', collectionId: COLLECTION_FOLDER_ID },
+        { id: FILE_ID_2, name: 'Video #4.mp4', collectionId: COLLECTION_FOLDER_ID },
+      ],
+    } as never)
+
+    const prepared = await prepareAdminUpload(ADMIN_UID, {
+      accountId: ACCOUNT_ID,
+      destinationId: '',
+      collectionName: 'Autumn Launch',
+      collectionDescription: '',
+      includeStandardStarts: true,
+    })
+
+    expect(listClientFolder).toHaveBeenCalledTimes(1)
+    expect(createOwnedFolder).not.toHaveBeenCalled()
+    expect(prepared.destinationId).toBe(COLLECTION_FOLDER_ID)
+    expect(prepared.standardStarts).toEqual({ photo: 3, video: 5 })
+  })
+})
+
+describe('runtime payload validation on upload routes', () => {
+  test('rejects non-admin requests with 403', async () => {
+    vi.mocked(requireAdmin).mockResolvedValueOnce(null)
+    const res = await uploadsPost(
+      new Request('http://localhost/api/admin/uploads', {
+        method: 'POST',
+        body: JSON.stringify({ prepare: true, accountId: ACCOUNT_ID }),
+      }),
+    )
+    expect(res.status).toBe(403)
+  })
+
+  test('rejects malformed payloads on /api/admin/uploads', async () => {
+    const badPayloads = [
+      'not-json',
+      [],
+      { prepare: true, accountId: 123, destinationId: '', collectionName: '', collectionDescription: '' },
+      { prepare: true, accountId: ACCOUNT_ID, destinationId: 'bad', collectionName: '', collectionDescription: '' },
+      {
+        accountId: ACCOUNT_ID,
+        destinationId: '',
+        collectionName: '',
+        collectionDescription: '',
+        fileName: 'a.jpg',
+        mimeType: 'image/jpeg',
+        size: -10,
+        tags: '',
+        suggestedUse: '',
+      },
+      {
+        accountId: ACCOUNT_ID,
+        destinationId: '',
+        collectionName: '',
+        collectionDescription: '',
+        fileName: 'a.jpg',
+        mimeType: 'image/jpeg',
+        size: 100,
+        tags: '',
+        suggestedUse: '',
+        formats: 'instagram-post',
+      },
+      {
+        accountId: ACCOUNT_ID,
+        destinationId: '',
+        collectionName: '',
+        collectionDescription: '',
+        fileName: 'a.jpg',
+        mimeType: 'image/jpeg',
+        size: 100,
+        tags: '',
+        suggestedUse: '',
+        variantParentId: FILE_ID_1,
+        variantFormat: 'unknown-format',
+      },
+    ]
+
+    for (const payload of badPayloads) {
+      const res = await uploadsPost(
+        new Request('http://localhost/api/admin/uploads', {
+          method: 'POST',
+          body: typeof payload === 'string' ? payload : JSON.stringify(payload),
+        }),
+      )
+      expect(res.status).toBe(400)
+    }
+  })
+
+  test('rejects malformed payloads on /api/admin/uploads/complete and accepts valid completion', async () => {
+    const badComplete = [
+      'not-json',
+      [],
+      { ticket: '', fileId: FILE_ID_1 },
+      { ticket: 'no-dot-token', fileId: FILE_ID_1 },
+      { ticket: 'valid.sig', fileId: 'short' },
+    ]
+
+    for (const payload of badComplete) {
+      const res = await completeUploadPost(
+        new Request('http://localhost/api/admin/uploads/complete', {
+          method: 'POST',
+          body: typeof payload === 'string' ? payload : JSON.stringify(payload),
+        }),
+      )
+      expect(res.status).toBe(400)
+    }
+
+    vi.mocked(readUploadedMedia).mockResolvedValueOnce({
+      id: FILE_ID_1,
+      name: 'hero.jpg',
+      parentId: COLLECTION_FOLDER_ID,
+      mimeType: 'image/jpeg',
+      bytes: 1024,
+    } as never)
+
+    const ticket = sealUploadTicket({
+      uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+      mimeType: 'image/jpeg',
+      size: 1024,
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+      tags: ['campaigns'],
+      suggestedUse: '',
+      formats: [],
+      fileName: 'hero.jpg',
+      variantParentId: '',
+      variantFormat: null,
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+    })
+
+    const okRes = await completeUploadPost(
+      new Request('http://localhost/api/admin/uploads/complete', {
+        method: 'POST',
+        body: JSON.stringify({ ticket, fileId: FILE_ID_1 }),
+      }),
+    )
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toEqual({ ok: true, fileId: FILE_ID_1 })
+  })
+})
+
+describe('idempotent finalization', () => {
+  test('completeAdminUpload is safe to repeat with the same ticket and fileId', async () => {
+    vi.mocked(readUploadedMedia).mockResolvedValue({
+      id: FILE_ID_1,
+      name: 'hero.jpg',
+      parentId: COLLECTION_FOLDER_ID,
+      mimeType: 'image/jpeg',
+      bytes: 1024,
+    } as never)
+
+    const ticket = sealUploadTicket({
+      uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+      mimeType: 'image/jpeg',
+      size: 1024,
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+      tags: ['campaigns'],
+      suggestedUse: 'Feed',
+      formats: [],
+      fileName: 'hero.jpg',
+      variantParentId: '',
+      variantFormat: null,
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+    })
+
+    await expect(completeAdminUpload(ADMIN_UID, ticket, FILE_ID_1)).resolves.toBe(FILE_ID_1)
+    await expect(completeAdminUpload(ADMIN_UID, ticket, FILE_ID_1)).resolves.toBe(FILE_ID_1)
+    expect(saveAssetCopy).toHaveBeenCalledTimes(2)
+  })
+
+  test('appendCollectionMaps deduplicates identical maps on retry', async () => {
+    const mem = makeInMemoryDb()
+    vi.mocked(adminDb).mockReturnValue(mem.db as never)
+
+    await appendCollectionMaps(COLLECTION_FOLDER_ID, [
+      { fileIds: [FILE_ID_1, FILE_ID_2], description: 'First caption' },
+    ])
+    await appendCollectionMaps(COLLECTION_FOLDER_ID, [
+      { fileIds: [FILE_ID_1, FILE_ID_2], description: 'Updated caption' },
+    ])
+
+    const saved = mem.store.get(`collections/${COLLECTION_FOLDER_ID}`)
+    expect(saved?.maps).toEqual([{ fileIds: [FILE_ID_1, FILE_ID_2], description: 'Updated caption' }])
+  })
+
+  test('finishUploadBatch deduplicates fileIds and rejects malformed inputs safely', async () => {
+    const bad = await finishUploadBatch({
+      accountId: 123 as unknown as string,
+      fileIds: null as unknown as string[],
+    })
+    expect(bad.ok).toBe(false)
+
+    const result = await finishUploadBatch({
+      accountId: ACCOUNT_ID,
+      fileIds: [FILE_ID_1, FILE_ID_1, FILE_ID_2],
+    })
+    expect(result).toEqual({ ok: true })
+    expect(syncAccountNotices).toHaveBeenCalledWith(ACCOUNT_ID, {
+      fileIds: [FILE_ID_1, FILE_ID_2],
+      folderName: 'Acme',
+      hasFolder: true,
+    })
+  })
+})
