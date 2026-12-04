@@ -7,6 +7,16 @@ const TIME_ZONE = 'Europe/Lisbon'
 const DAY_START = { hours: 9, minutes: 0 }
 const DAY_END = { hours: 18, minutes: 0 }
 const FREE_BUSY_CHUNK_DAYS = 84
+const LISBON_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: TIME_ZONE,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
 
 type BusyInterval = { start: number; end: number }
 
@@ -146,16 +156,7 @@ function lisbonInstant(dateKeyValue: string, hours: number, minutes: number): nu
 }
 
 function lisbonOffset(instant: number): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: TIME_ZONE,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(instant))
+  const parts = LISBON_PARTS_FORMATTER.formatToParts(new Date(instant))
   const value = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value)
   const zoned = Date.UTC(value('year'), value('month') - 1, value('day'), value('hour'), value('minute'), value('second'))
   return zoned - instant

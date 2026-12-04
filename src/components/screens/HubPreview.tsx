@@ -437,7 +437,7 @@ function HubPage({
                 {ITEMS.filter((item) => item.collection === collections[0].name)
                   .slice(0, 3)
                   .map((item) => (
-                    <img key={item.id} src={item.src} alt="" />
+                    <img key={item.id} src={item.src} alt="" width={54} height={42} loading="lazy" decoding="async" />
                   ))}
               </span>
               <span>
@@ -501,7 +501,7 @@ function HubPage({
               <button key={item.name} type="button" className="hub-collection" onClick={() => onOpenCollection(item.name)}>
                 <span className={`hub-mosaic mosaic-${item.covers.length}`}>
                   {item.covers.map((src) => (
-                    <img key={src} src={src} alt="" />
+                    <img key={src} src={src} alt="" loading="lazy" decoding="async" />
                   ))}
                   <b>{item.count}</b>
                 </span>
@@ -522,7 +522,7 @@ function HubPage({
             {SHOWN_GUIDES.map((item) => (
               <button key={item.id} type="button" className="hub-guide" onClick={() => onGuide(item.id)}>
                 <span>
-                  <img src={item.poster} alt="" />
+                  <img src={item.poster} alt="" loading="lazy" decoding="async" />
                   <em>
                     <Icon name="play" />
                     {item.duration}
@@ -577,7 +577,7 @@ function ItemBoard({ items, board, onOpen }: { items: PreviewItem[]; board: Boar
           {items.map((item) => (
             <button key={item.id} type="button" className="hub-card" onClick={() => onOpen(item.id)}>
               <span className="hub-thumb">
-                <img src={item.src} alt={item.title} style={{ objectPosition: item.position }} />
+                <img src={item.src} alt={item.title} loading="lazy" decoding="async" style={{ objectPosition: item.position }} />
                 {item.duration ? (
                   <em>
                     <Icon name="play" />
@@ -600,7 +600,7 @@ function ItemBoard({ items, board, onOpen }: { items: PreviewItem[]; board: Boar
         <div className="hub-list">
           {items.map((item) => (
             <button key={item.id} type="button" className="hub-row" onClick={() => onOpen(item.id)}>
-              <img src={item.src} alt="" style={{ objectPosition: item.position }} />
+              <img src={item.src} alt="" width={64} height={42} loading="lazy" decoding="async" style={{ objectPosition: item.position }} />
               <span>
                 <b>{item.title}</b>
                 <small>
@@ -731,7 +731,7 @@ function GuidePreview({
       <button type="button" className="hub-back" onClick={onBack}>
         ← Back to guides
       </button>
-      <img src={poster} alt="" />
+      <img src={poster} alt="" loading="lazy" decoding="async" />
       <h2>{title}</h2>
       <p className="hub-lead">{text}</p>
       <ol>

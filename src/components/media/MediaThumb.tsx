@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { markThumbLoaded } from '@/components/media/LibraryPrefetch'
 import type { MediaItem } from '@/data/types'
 
 const MAX_RETRIES = 3
@@ -38,6 +39,9 @@ export function MediaThumb({ item, eager = false }: { item: MediaItem; eager?: b
       fetchPriority={eager ? 'high' : undefined}
       decoding="async"
       style={{ objectPosition: item.position || '50% 50%' }}
+      onLoad={() => {
+        markThumbLoaded(item.src)
+      }}
       onError={() => {
         if (attempt < MAX_RETRIES && !scheduled) setScheduled(true)
       }}

@@ -346,13 +346,13 @@ export async function readContainedImage(
 export async function thumbnailClientFile(
   folderId: string,
   fileId: string,
-  allowOriginal = true,
+  _allowOriginal = false,
 ): Promise<{
   mimeType: string
   body: ReadableStream<Uint8Array>
 } | null> {
+  void _allowOriginal
   const meta = await requireMediaFile(folderId, fileId)
-  if (!allowOriginal) return loadThumbnail(meta, GRID_THUMBNAIL_SIZE, true)
   return thumbnailFromMeta(meta)
 }
 
@@ -394,15 +394,7 @@ async function thumbnailFromMeta(meta: DriveFileResource): Promise<{
   mimeType: string
   body: ReadableStream<Uint8Array>
 } | null> {
-  const thumbnail = await loadThumbnail(meta, GRID_THUMBNAIL_SIZE, true)
-  if (thumbnail) return thumbnail
-  if (!meta.mimeType?.startsWith('image/') || !meta.id) return null
-  try {
-    const image = await originalMedia(meta.id)
-    return { mimeType: meta.mimeType, body: image.body }
-  } catch {
-    return null
-  }
+  return loadThumbnail(meta, GRID_THUMBNAIL_SIZE, true)
 }
 
 async function loadThumbnail(

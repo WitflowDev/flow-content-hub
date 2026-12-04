@@ -38,11 +38,88 @@ const shots = {
   guides: { src: '/assets/tutorials/reels.png', title: 'Guides and tips' },
 }
 
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function saveDataEnabled(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+  return Boolean(connection?.saveData)
+}
+
+function DeferredHubPreview() {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const [interactive, setInteractive] = useState(false)
+
+  useEffect(() => {
+    if (interactive || prefersReducedMotion() || saveDataEnabled()) return undefined
+    const node = hostRef.current
+    if (!node) return undefined
+
+    let idleId: number | undefined
+    let timerId: number | undefined
+    const scheduleIdle = () => {
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+        cancelIdleCallback?: (id: number) => void
+      }
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(() => setInteractive(true), { timeout: 1200 })
+      } else {
+        timerId = window.setTimeout(() => setInteractive(true), 600)
+      }
+    }
+
+    if (typeof IntersectionObserver === 'undefined') {
+      scheduleIdle()
+      return () => {
+        const win = window as Window & { cancelIdleCallback?: (id: number) => void }
+        if (idleId !== undefined) win.cancelIdleCallback?.(idleId)
+        if (timerId !== undefined) window.clearTimeout(timerId)
+      }
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        observer.disconnect()
+        scheduleIdle()
+      },
+      { rootMargin: '120px 0px', threshold: 0.01 },
+    )
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+      const win = window as Window & { cancelIdleCallback?: (id: number) => void }
+      if (idleId !== undefined) win.cancelIdleCallback?.(idleId)
+      if (timerId !== undefined) window.clearTimeout(timerId)
+    }
+  }, [interactive])
+
+  if (interactive) return <HubPreview />
+
+  return (
+    <div
+      ref={hostRef}
+      className="hub-preview-facade"
+      onPointerEnter={() => setInteractive(true)}
+      onFocus={() => setInteractive(true)}
+    >
+      <img src={shots.filters.src} alt="Flow Content Hub preview" decoding="async" />
+      <button type="button" className="btn btn-primary hub-preview-launch" onClick={() => setInteractive(true)}>
+        Explore interactive preview
+      </button>
+    </div>
+  )
+}
+
 function LazyReelVideo() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [activated, setActivated] = useState(false)
 
   useEffect(() => {
+    if (prefersReducedMotion()) return undefined
     const node = videoRef.current
     if (!node || typeof IntersectionObserver === 'undefined') {
       setActivated(true)
@@ -186,7 +263,7 @@ export function LandingScreen() {
                 </div>
                 <span className="frame-live">Preview</span>
               </div>
-              <HubPreview />
+              <DeferredHubPreview />
             </div>
           </div>
         </section>
@@ -202,7 +279,7 @@ export function LandingScreen() {
           <div className="feature-grid">
             <button type="button" className="feature-card" onClick={() => setLightbox(shots.filters)}>
               <div className="feature-visual">
-                <img src={shots.filters.src} alt="Grid of videos and photographs in the Hub library" />
+                <img src={shots.filters.src} alt="Grid of videos and photographs in the Hub library" loading="lazy" decoding="async" />
               </div>
               <div className="feature-caption">
                 <div>
@@ -213,7 +290,7 @@ export function LandingScreen() {
             </button>
             <button type="button" className="feature-card" onClick={() => setLightbox(shots.collections)}>
               <div className="feature-visual">
-                <img src={shots.collections.src} alt="Collections with files grouped by project" />
+                <img src={shots.collections.src} alt="Collections with files grouped by project" loading="lazy" decoding="async" />
               </div>
               <div className="feature-caption">
                 <div>
@@ -224,7 +301,7 @@ export function LandingScreen() {
             </button>
             <button type="button" className="feature-card" onClick={() => setLightbox(shots.guides)}>
               <div className="feature-visual">
-                <img src={shots.guides.src} alt="A video page in the Hub with suggested use and download" />
+                <img src={shots.guides.src} alt="A video page in the Hub with suggested use and download" loading="lazy" decoding="async" />
               </div>
               <div className="feature-caption">
                 <div>
@@ -458,7 +535,15 @@ export function LandingScreen() {
           <p>
             Flow Productions is duly recognised as a startup as of 1 April 2026, having demonstrated compliance with the requirements set out in Article 2 of Law No. 21/2023 of 25 May.
           </p>
-          <img className="landing-signature" src="/assets/Barras%20de%20Assinaturas%20Algarve2030_Positivo.svg" alt="Algarve 2030 programme signature bars for co-financing" />
+          <img
+            className="landing-signature"
+            src="/assets/Barras%20de%20Assinaturas%20Algarve2030_Positivo.svg"
+            alt="Algarve 2030 programme signature bars for co-financing"
+            width={280}
+            height={56}
+            loading="lazy"
+            decoding="async"
+          />
           <p>Flow Productions ©. All Rights Reserved.</p>
         </div>
       </footer>

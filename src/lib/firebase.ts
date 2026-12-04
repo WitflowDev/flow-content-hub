@@ -1,6 +1,5 @@
 import { getApps, initializeApp, type FirebaseApp } from 'firebase/app'
 import { browserLocalPersistence, getAuth, inMemoryPersistence, initializeAuth, type Auth } from 'firebase/auth'
-import { getFirestore, type Firestore } from 'firebase/firestore'
 import { readFirebaseWebConfig } from '@/lib/firebase/config'
 
 const CLIENT_APP = 'flow-client'
@@ -12,7 +11,6 @@ function firebaseApp(): FirebaseApp {
 }
 
 let authSingleton: Auth | undefined
-let dbSingleton: Firestore | undefined
 
 export function auth(): Auth {
   if (authSingleton) return authSingleton
@@ -24,9 +22,4 @@ export function auth(): Auth {
     authSingleton = getAuth(app)
   }
   return authSingleton
-}
-
-export function db(): Firestore {
-  dbSingleton ??= getFirestore(firebaseApp())
-  return dbSingleton
 }

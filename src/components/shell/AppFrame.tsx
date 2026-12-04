@@ -2,7 +2,6 @@
 
 import type { ReactNode } from 'react'
 import { SessionKeeper } from '@/components/auth/SessionKeeper'
-import { LibraryPrefetch } from '@/components/media/LibraryPrefetch'
 import { Shell } from '@/components/shell/Shell'
 import type { Collection, MediaItem } from '@/data/types'
 import type { AccountNotice } from '@/lib/notifications/types'
@@ -33,7 +32,6 @@ export function AppFrame({
       <SessionKeeper />
       <CatalogProvider media={media} collections={collections} preparing={preparing}>
         <FavoritesProvider fileIds={favoriteFileIds}>
-          <LibraryPrefetch />
           <NotificationsProvider notices={notices}>
             <Shell>{children}</Shell>
           </NotificationsProvider>

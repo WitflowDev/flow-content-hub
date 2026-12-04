@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   canRequestContentDay,
@@ -64,6 +64,8 @@ export function ContentDayBooking({
   onPlanChange?: (plan: ContentDayPlanId) => void
 }) {
   const router = useRouter()
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [loadAvailability, setLoadAvailability] = useState(false)
   const [saved, setSaved] = useState<ContentDayDraft | null>(null)
   const [localPlan, setLocalPlan] = useState<ContentDayPlanId>('quarterly')
   const plan = mode === 'ask' ? (planProp ?? 'quarterly') : localPlan
@@ -89,12 +91,33 @@ export function ContentDayBooking({
   }, [mode])
 
   useEffect(() => {
+    if (loadAvailability) return undefined
+    const node = containerRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setLoadAvailability(true)
+      return undefined
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        setLoadAvailability(true)
+        observer.disconnect()
+      },
+      { rootMargin: '200px 0px', threshold: 0.01 },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [loadAvailability])
+
+  useEffect(() => {
+    if (!loadAvailability) return undefined
     const end = new Date()
     end.setMonth(end.getMonth() + 12)
     const from = dateKey(opening.minDate)
     const to = dateKey(end)
+    const controller = new AbortController()
     let active = true
-    void fetch(`/api/content-day/availability?from=${from}&to=${to}`)
+    void fetch(`/api/content-day/availability?from=${from}&to=${to}`, { signal: controller.signal })
       .then(async (response) => {
         const body: unknown = await response.json().catch(() => null)
         if (!active) return
@@ -107,13 +130,16 @@ export function ContentDayBooking({
         setBlocked(next)
         setSelected((current) => (canRequestContentDay(current, opening.minDate, next) ? current : nextOpenDay(next)))
       })
-      .catch(() => {
-        if (active) setCalendarError(true)
+      .catch((error: unknown) => {
+        if (!active) return
+        if (error instanceof DOMException && error.name === 'AbortError') return
+        setCalendarError(true)
       })
     return () => {
       active = false
+      controller.abort()
     }
-  }, [])
+  }, [loadAvailability])
 
   const [invalid, setInvalid] = useState<'name' | 'email' | 'company' | null>(null)
   const [blocked, setBlocked] = useState<ReadonlySet<string>>(new Set())
@@ -225,7 +251,13 @@ export function ContentDayBooking({
 
   return (
     <>
-    <div className="booking-grid" id={mode === 'ask' ? 'agenda' : undefined}>
+    <div
+      ref={containerRef}
+      className="booking-grid"
+      id={mode === 'ask' ? 'agenda' : undefined}
+      onFocusCapture={() => setLoadAvailability(true)}
+      onPointerDownCapture={() => setLoadAvailability(true)}
+    >
       <div className="calendar-card">
         <div className="calendar-top">
           <div>

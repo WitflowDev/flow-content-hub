@@ -41,17 +41,37 @@ export async function GET(request: Request, context: RouteContext) {
     after(() => drainJob(jobId))
     return placeholder()
   }
-  const bytes = Buffer.from(await new Response(picture.body).arrayBuffer())
-  if (bytes.byteLength === 0) return placeholder()
-  if (bytes.byteLength <= MAX_STORED_THUMB_BYTES) {
-    const folderId = folder.id
-    const mimeType = picture.mimeType
-    const base64 = bytes.toString('base64')
-    after(async () => {
-      await writeStoredThumb(folderId, fileId, { mimeType, base64 }).catch(() => undefined)
-    })
-  }
+  const bytes = await readBoundedBytes(picture.body, MAX_STORED_THUMB_BYTES)
+  if (!bytes || bytes.byteLength === 0) return placeholder()
+  const folderId = folder.id
+  const mimeType = picture.mimeType
+  const base64 = bytes.toString('base64')
+  after(async () => {
+    await writeStoredThumb(folderId, fileId, { mimeType, base64 }).catch(() => undefined)
+  })
   return new Response(new Uint8Array(bytes), { headers: imageHeaders(picture.mimeType, etag) })
+}
+
+async function readBoundedBytes(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Buffer | null> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        return null
+      }
+      chunks.push(value)
+    }
+    return Buffer.concat(chunks, total)
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 async function driveThumb(link: string | null, fileId: string): Promise<{ mimeType: string; body: ReadableStream<Uint8Array> } | null> {

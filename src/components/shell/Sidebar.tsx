@@ -124,6 +124,9 @@ function SidebarTower() {
 
   useEffect(() => {
     if (!room) return undefined
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+    if (reducedMotion || connection?.saveData) return undefined
     const schedule = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
       .requestIdleCallback
     const cancel = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
