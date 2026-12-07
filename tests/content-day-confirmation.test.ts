@@ -178,7 +178,8 @@ test('concurrent confirmation of two requests for the same Lisbon date allows on
   expect(store.get('contentDayReservations/2027-06-15')?.status).toBe('confirmed')
   expect(store.get('contentDayReservations/2027-06-15')?.requestId).toBe('reqA')
   expect(store.get('contentDayRequests/reqA')?.status).toBe('confirmed')
-  expect(store.get('contentDayRequests/reqB')?.status).toBe('requested')
+  expect(store.get('contentDayRequests/reqB')?.status).toBe('rejected')
+  expect(store.get('contentDayRequests/reqB')?.rejectReason).toBe('date-taken')
 })
 
 test('recovers a stuck confirming request when the deterministic Calendar event already exists', async () => {

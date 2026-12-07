@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { saveAccountName } from '@/lib/auth/account'
+import { readNotificationPrefs, saveAccountName, saveNotificationPrefs } from '@/lib/auth/account'
 import { useApp } from '@/state/AppState'
 import { useSession } from '@/state/Session'
 
@@ -16,29 +16,6 @@ const DEFAULT_PREFS: NotificationPrefs = {
   newContent: true,
   collectionReady: true,
   flowTips: false,
-}
-
-function readPrefs(userId: string): NotificationPrefs {
-  try {
-    const raw = window.localStorage.getItem(`flow-notify-prefs:${userId}`)
-    if (!raw) return DEFAULT_PREFS
-    const parsed = JSON.parse(raw) as Partial<NotificationPrefs>
-    return {
-      newContent: typeof parsed.newContent === 'boolean' ? parsed.newContent : DEFAULT_PREFS.newContent,
-      collectionReady: typeof parsed.collectionReady === 'boolean' ? parsed.collectionReady : DEFAULT_PREFS.collectionReady,
-      flowTips: typeof parsed.flowTips === 'boolean' ? parsed.flowTips : DEFAULT_PREFS.flowTips,
-    }
-  } catch {
-    return DEFAULT_PREFS
-  }
-}
-
-function writePrefs(userId: string, prefs: NotificationPrefs): void {
-  try {
-    window.localStorage.setItem(`flow-notify-prefs:${userId}`, JSON.stringify(prefs))
-  } catch {
-    // Ignore storage quota or private mode restrictions.
-  }
 }
 
 function ToggleRow({
@@ -83,15 +60,26 @@ export function SettingsScreen() {
   }, [profile.name])
 
   useEffect(() => {
-    setPrefs(readPrefs(profile.id))
-  }, [profile.id])
+    if (profile.preview) return undefined
+    let cancelled = false
+    void readNotificationPrefs()
+      .then((next) => {
+        if (!cancelled) setPrefs(next)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [profile.id, profile.preview])
 
   function togglePref(key: keyof NotificationPrefs) {
     if (profile.preview) return
-    setPrefs((current) => {
-      const next = { ...current, [key]: !current[key] }
-      writePrefs(profile.id, next)
-      return next
+    const next = { ...prefs, [key]: !prefs[key] }
+    setPrefs(next)
+    void saveNotificationPrefs(next).then((saved) => {
+      if (saved) return
+      setPrefs(prefs)
+      toast('Could not save notification preferences')
     })
   }
 

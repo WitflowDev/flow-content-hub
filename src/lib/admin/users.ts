@@ -217,8 +217,13 @@ export async function updateAdminUser(input: UserInput & { id: string }): Promis
     try {
       await adminAuth().revokeRefreshTokens(id)
     } catch (error) {
+      try {
+        await adminAuth().revokeRefreshTokens(id)
+      } catch (retryError) {
+        reportError('admin.revoke', retryError)
+        return { ok: false, message: 'The account was updated, but existing sessions could not be signed out.' }
+      }
       reportError('admin.revoke', error)
-      return { ok: false, message: 'The account was updated, but existing sessions could not be signed out.' }
     }
   }
   return { ok: true }

@@ -106,7 +106,7 @@ export async function listConfirmedContentDays(): Promise<ContentDayRequest[]> {
     .sort((a, b) => a.date.localeCompare(b.date))
 }
 
-export async function rejectContentDayRequest(id: string): Promise<'rejected' | 'not-open'> {
+export async function rejectContentDayRequest(id: string, reason = ''): Promise<'rejected' | 'not-open'> {
   if (!DOC_ID_PATTERN.test(id)) return 'not-open'
   const db = adminDb()
   const ref = db.collection(COLLECTION).doc(id)
@@ -117,7 +117,7 @@ export async function rejectContentDayRequest(id: string): Promise<'rejected' | 
     if (!row || (row.status !== 'requested' && row.status !== 'confirming')) return 'not-open'
     if (row.status === 'confirming') {
       const started = numberField(snap.get('confirmStartedAt'))
-      if (started > 0 && Date.now() - started < CONFIRM_LEASE_MS) return 'not-open'
+      if (reason !== 'date-taken' && started > 0 && Date.now() - started < CONFIRM_LEASE_MS) return 'not-open'
       const resSnap = await tx.get(db.collection(RESERVATIONS).doc(row.date))
       const resStatus = resSnap.exists ? text(resSnap.get('status')) : ''
       const resRequestId = resSnap.exists ? text(resSnap.get('requestId')) : ''
@@ -129,6 +129,7 @@ export async function rejectContentDayRequest(id: string): Promise<'rejected' | 
       {
         status: 'rejected',
         claimToken: '',
+        rejectReason: reason,
         rejectedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },

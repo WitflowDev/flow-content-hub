@@ -71,24 +71,28 @@ export async function readLibraryStatus(
   folderId: string,
   options?: { retry?: boolean; uid?: string },
 ): Promise<LibraryStatusView> {
-  const [meta, job] = await Promise.all([readLibraryIndexMeta(folderId), readJob(`sync-library_${folderId}`)])
-  if (meta) {
-    return { status: 'ready', version: meta.syncedAt, error: '' }
+  const [meta, indexed, job] = await Promise.all([
+    readLibraryIndexMeta(folderId),
+    readLibraryIndex(folderId),
+    readJob(`sync-library_${folderId}`),
+  ])
+  if (!indexed) {
+    if (options?.retry && (!job || job.status === 'error')) {
+      const jobId = await enqueueJob({
+        kind: 'sync-library',
+        folderId,
+        uid: options.uid ?? 'user',
+        requestRerunIfRunning: true,
+      })
+      scheduleDrain(jobId)
+      return { status: 'preparing', version: meta?.syncedAt ?? 0, error: '' }
+    }
+    if (!meta && job?.status === 'error') {
+      return { status: 'failed', version: 0, error: job.error || 'Your library could not be prepared.' }
+    }
+    return { status: 'preparing', version: meta?.syncedAt ?? 0, error: '' }
   }
-  if (options?.retry && (!job || job.status === 'error')) {
-    const jobId = await enqueueJob({
-      kind: 'sync-library',
-      folderId,
-      uid: options.uid ?? 'user',
-      requestRerunIfRunning: true,
-    })
-    scheduleDrain(jobId)
-    return { status: 'preparing', version: 0, error: '' }
-  }
-  if (job?.status === 'error') {
-    return { status: 'failed', version: 0, error: job.error || 'Your library could not be prepared.' }
-  }
-  return { status: 'preparing', version: 0, error: '' }
+  return { status: 'ready', version: meta?.syncedAt ?? indexed.syncedAt, error: '' }
 }
 
 export async function loadDriveLibrary(
@@ -99,27 +103,73 @@ export async function loadDriveLibrary(
 ): Promise<LibraryView> {
   const empty: LibraryView = { items: [], collections: [], folderName: null, hasFolder: false, preparing: false, version: 0 }
   if (!driveFolderId) return empty
-  const [folderName, indexed] = await Promise.all([
-    readFolderName(driveFolderId).catch(() => null),
+  const [folderName, indexed, job] = await Promise.all([
+    readFolderName(driveFolderId).then(
+      (name) => ({ ok: true as const, name }),
+      (error: unknown) => ({ ok: false as const, missing: isMissingFolderError(error) }),
+    ),
     readLibraryIndex(driveFolderId),
+    readJob(`sync-library_${driveFolderId}`).catch(() => null),
   ])
-  if (!folderName) return empty
+  const syncing = job?.status === 'queued' || job?.status === 'running'
+  if (!folderName.ok) {
+    if (folderName.missing) return empty
+    if (!syncing && !indexed) scheduleIndexRefresh(driveFolderId, userId, true)
+    if (!indexed) {
+      recordMetric('library.index.miss')
+      return { items: [], collections: [], folderName: null, hasFolder: true, preparing: true, version: 0 }
+    }
+    recordMetric('library.index.hit')
+    const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
+    return {
+      items: projected.items,
+      collections: projected.collections,
+      folderName: null,
+      hasFolder: true,
+      preparing: true,
+      version: indexed.syncedAt,
+    }
+  }
+  if (syncing) {
+    if (!indexed) {
+      recordMetric('library.index.miss')
+      return { items: [], collections: [], folderName: folderName.name, hasFolder: true, preparing: true, version: 0 }
+    }
+    recordMetric('library.index.hit')
+    const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
+    return {
+      items: projected.items,
+      collections: projected.collections,
+      folderName: folderName.name,
+      hasFolder: true,
+      preparing: true,
+      version: indexed.syncedAt,
+    }
+  }
   const fresh = indexed !== null && Date.now() - indexed.syncedAt < INDEX_FRESH_MS
   if (!fresh) scheduleIndexRefresh(driveFolderId, userId, indexed === null)
   if (!indexed) {
     recordMetric('library.index.miss')
-    return { items: [], collections: [], folderName, hasFolder: true, preparing: true, version: 0 }
+    return { items: [], collections: [], folderName: folderName.name, hasFolder: true, preparing: true, version: 0 }
   }
   recordMetric('library.index.hit')
   const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
   return {
     items: projected.items,
     collections: projected.collections,
-    folderName,
+    folderName: folderName.name,
     hasFolder: true,
     preparing: false,
     version: indexed.syncedAt,
   }
+}
+
+function isMissingFolderError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : ''
+  if (message === 'That folder is not available.') return true
+  if (/Google Drive request failed \(404\)/.test(message)) return true
+  if (/file not found/i.test(message)) return true
+  return false
 }
 
 export function toCompactMediaItem(item: MediaItem): MediaItem {
@@ -443,12 +493,13 @@ function cachedProjection(snapshot: LibrarySnapshot, syncedAt: number, includeDr
   if (existing && existing.dayKey === dayKey) return existing
 
   const projected = projectSnapshot(snapshot, includeDrafts)
+  const items = projected.items.map((item) => stampThumbVersion(item, syncedAt))
   const itemByFileId = new Map<string, MediaItem>()
   const versionByFileId = new Map<string, string>()
   const ownershipByFileId = new Map<string, { assetId: string; collectionId: string }>()
   const fallback = String(syncedAt)
 
-  for (const item of projected.items) {
+  for (const item of items) {
     const version = extractVersion(item.src, fallback)
     const assetId = item.driveFileId ?? ''
     const collectionId = item.collectionId ?? ''
@@ -488,7 +539,7 @@ function cachedProjection(snapshot: LibrarySnapshot, syncedAt: number, includeDr
 
   const entry: ProjectedIndex = {
     dayKey,
-    items: projected.items,
+    items,
     collections: projected.collections,
     fileIds: projected.fileIds,
     itemByFileId,
@@ -498,6 +549,18 @@ function cachedProjection(snapshot: LibrarySnapshot, syncedAt: number, includeDr
   else bucket.published = entry
   projectionMemo.set(snapshot, bucket)
   return entry
+}
+
+function stampThumbVersion(item: MediaItem, syncedAt: number): MediaItem {
+  if (!item.src.includes('/thumbnail')) return item
+  const splitAt = item.src.indexOf('?')
+  const path = splitAt === -1 ? item.src : item.src.slice(0, splitAt)
+  const query = splitAt === -1 ? '' : item.src.slice(splitAt + 1)
+  const params = new URLSearchParams(query)
+  const current = params.get('v') ?? '0'
+  const marker = String(syncedAt)
+  params.set('v', current.endsWith(`:${marker}`) ? current : `${current}:${marker}`)
+  return { ...item, src: `${path}?${params.toString()}` }
 }
 
 function extractVersion(src: string | undefined, fallback: string): string {

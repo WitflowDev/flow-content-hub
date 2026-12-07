@@ -22,7 +22,7 @@ function timeGreeting(hour: number): string {
 
 export function HomeScreen() {
   const { navigate, openDrawer } = useApp()
-  const { media, collections } = useLibrary()
+  const { media, collections, preparing } = useLibrary()
   const profile = useSession()
   const [greeting, setGreeting] = useState('Welcome back')
   useEffect(() => {
@@ -53,11 +53,15 @@ export function HomeScreen() {
             View all <Icon name="arrow" />
           </button>
         </div>
-        <div className="media-grid home-media">
-          {media.slice(0, 4).map((item) => (
-            <MediaCard key={item.id} item={item} eager />
-          ))}
-        </div>
+        {preparing ? null : media.length === 0 ? (
+          <p className="collection-empty">Your library is empty. Flow will publish content here.</p>
+        ) : (
+          <div className="media-grid home-media">
+            {media.slice(0, 4).map((item) => (
+              <MediaCard key={item.id} item={item} eager />
+            ))}
+          </div>
+        )}
       </section>
       {latest ? (
         <section className="section latest-collection">

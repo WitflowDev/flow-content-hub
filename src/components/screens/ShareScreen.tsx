@@ -8,6 +8,7 @@ import type { SharedCollectionView, SharedFile } from '@/lib/share/types'
 
 export function ShareScreen({ token, collection }: { token: string; collection: SharedCollectionView }) {
   const [openId, setOpenId] = useState<string | null>(null)
+  const [downloadError, setDownloadError] = useState('')
   const openIndex = collection.files.findIndex((file) => file.id === openId)
   const open = openIndex >= 0 ? collection.files[openIndex] : null
 
@@ -55,10 +56,15 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
               type="button"
               className="btn primary"
               disabled={collection.files.length === 0}
-              onClick={() => downloadFiles(token, collection.files, collection.title)}
+              onClick={() => void downloadFiles(token, collection.files, collection.title, setDownloadError)}
             >
               Download collection
             </button>
+            {downloadError ? (
+              <p className="demo-note" role="alert">
+                {downloadError}
+              </p>
+            ) : null}
           </div>
         </div>
         {collection.files.length === 0 ? <p className="collection-empty">This collection has no files yet.</p> : null}
@@ -135,7 +141,7 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
               >
                 Previous
               </button>
-              <button type="button" className="btn primary" onClick={() => downloadFiles(token, [open])}>
+              <button type="button" className="btn primary" onClick={() => void downloadFiles(token, [open], undefined, setDownloadError)}>
                 Download
               </button>
               <button
@@ -180,22 +186,34 @@ function fileUrl(token: string, fileId: string, kind: 'thumbnail' | 'preview' | 
   return `${base}/${kind}`
 }
 
-function downloadFiles(token: string, files: readonly SharedFile[], title?: string) {
+async function downloadFiles(
+  token: string,
+  files: readonly SharedFile[],
+  title: string | undefined,
+  setDownloadError: (message: string) => void,
+) {
   if (files.length === 0) return
-  if (files.length === 1) {
-    const file = files[0]
+  const single = files.length === 1 ? files[0] : null
+  const href = single ? fileUrl(token, single.id, 'file') : `/api/share/${token}/zip`
+  const filename = single ? single.fileName : `${(title || 'Shared_Collection').replace(/\s+/g, '_')}.zip`
+  try {
+    const response = await fetch(href)
+    if (!response.ok) {
+      const text = (await response.text()).trim()
+      setDownloadError(text || 'The download could not be started.')
+      return
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.href = fileUrl(token, file.id, 'file')
-    link.download = file.fileName
+    link.href = url
+    link.download = filename
     document.body.appendChild(link)
     link.click()
     link.remove()
-    return
+    URL.revokeObjectURL(url)
+    setDownloadError('')
+  } catch {
+    setDownloadError('The download could not be started.')
   }
-  const link = document.createElement('a')
-  link.href = `/api/share/${token}/zip`
-  link.download = `${(title || 'Shared_Collection').replace(/\s+/g, '_')}.zip`
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
 }

@@ -18,7 +18,7 @@ function collectionTime(collection: Collection): number {
 }
 
 export function CollectionsScreen() {
-  const { collections, media } = useLibrary()
+  const { collections, media, preparing } = useLibrary()
   const favorites = useFavorites()
   const [query, setQuery] = useState('')
   const [order, setOrder] = useState<CollectionOrder>('newest')
@@ -56,6 +56,9 @@ export function CollectionsScreen() {
           <option value="oldest">Oldest first</option>
         </select>
       </div>
+      {!preparing && collections.length === 0 && !needle ? (
+        <p className="collection-empty">No collections yet.</p>
+      ) : null}
       {visible.length === 0 && !showFavorites ? <p className="collection-empty">No collections match that search.</p> : null}
       <div className="collections-grid">
         {showFavorites ? <CollectionTile key={favoritesFolder.slug} collection={favoritesFolder} /> : null}

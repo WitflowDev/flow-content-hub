@@ -28,7 +28,7 @@ test('probes the resumable offset before resending a small file when the first r
 
   await expect(pending).resolves.toBe(FILE_ID)
   expect(calls).toHaveLength(2)
-  expect(calls[0]?.headers['content-range']).toBeUndefined()
+  expect(calls[0]?.headers['content-range']).toBe('bytes 0-31/32')
   expect(calls[0]?.body).toBeInstanceOf(Blob)
   expect(calls[1]?.headers['content-range']).toBe('bytes */32')
   expect(calls[1]?.body).toBeNull()
@@ -50,8 +50,26 @@ test('resumes a small file from the probed offset instead of starting over', asy
   await vi.runAllTimersAsync()
 
   await expect(pending).resolves.toBe(FILE_ID)
-  expect(calls.map((call) => call.headers['content-range'] ?? 'full')).toEqual(['full', 'bytes */32', 'bytes 16-31/32'])
+  expect(calls.map((call) => call.headers['content-range'])).toEqual(['bytes 0-31/32', 'bytes */32', 'bytes 16-31/32'])
   expect(calls[2]?.body?.size).toBe(16)
+})
+
+test('advances a small upload when the first response is 308', async () => {
+  const calls = installXhr((sent) => {
+    if (sent.headers['content-range'] === 'bytes 0-31/32') {
+      return { status: 308, body: '', range: 'bytes=0-15' }
+    }
+    if (sent.headers['content-range'] === 'bytes 16-31/32') {
+      return { status: 200, body: JSON.stringify({ id: FILE_ID }) }
+    }
+    return { status: 500, body: '' }
+  })
+
+  await expect(
+    putResumableToDrive(new File([new Uint8Array(32)], 'a.jpg', { type: 'image/jpeg' }), 'image/jpeg', UPLOAD_URL),
+  ).resolves.toBe(FILE_ID)
+  expect(calls.map((call) => call.headers['content-range'])).toEqual(['bytes 0-31/32', 'bytes 16-31/32'])
+  expect(calls[1]?.body?.size).toBe(16)
 })
 
 test('does not probe after a non-retryable upload status', async () => {

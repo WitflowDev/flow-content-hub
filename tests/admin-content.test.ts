@@ -46,6 +46,7 @@ vi.mock('@/lib/drive/tags', () => ({
 }))
 vi.mock('@/lib/drive/cache', () => ({
   invalidateThumbnail: vi.fn(),
+  onThumbnailInvalidated: vi.fn(),
 }))
 vi.mock('@/lib/jobs/queue', () => ({
   enqueueJob: vi.fn().mockResolvedValue('job1'),

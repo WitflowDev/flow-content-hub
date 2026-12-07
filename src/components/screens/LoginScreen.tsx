@@ -84,11 +84,27 @@ export function LoginScreen({ initialMode = 'login' }: { initialMode?: AuthMode 
         await sendPasswordResetEmail(auth(), email, {
           url: `${window.location.origin}/reset-password`,
         })
-      } catch {
-        // The notice stays generic so the form does not reveal whether the email exists.
+        setPending(false)
+        setNotice('If an account exists for that email, a reset link is on its way.')
+      } catch (resetError) {
+        setPending(false)
+        if (resetError instanceof FirebaseError && resetError.code === 'auth/user-not-found') {
+          setNotice('If an account exists for that email, a reset link is on its way.')
+          return
+        }
+        if (resetError instanceof FirebaseError && resetError.code === 'auth/too-many-requests') {
+          setError('Too many reset attempts. Wait a moment and try again.')
+          return
+        }
+        if (
+          resetError instanceof TypeError ||
+          (resetError instanceof FirebaseError && resetError.code === 'auth/network-request-failed')
+        ) {
+          setError('The reset email could not be sent. Check your connection and try again.')
+          return
+        }
+        setNotice('If an account exists for that email, a reset link is on its way.')
       }
-      setPending(false)
-      setNotice('If an account exists for that email, a reset link is on its way.')
       return
     }
 

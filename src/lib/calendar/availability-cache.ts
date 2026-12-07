@@ -6,6 +6,7 @@ const MAX_CACHE_ENTRIES = 64
 
 const availabilityCache = new Map<string, { busy: string[]; expiresAt: number }>()
 const availabilityInflight = new Map<string, Promise<string[]>>()
+let availabilityEpoch = 0
 
 export async function getCachedBusyContentDayKeys(from: string, to: string): Promise<string[]> {
   const key = `${from}:${to}`
@@ -14,6 +15,7 @@ export async function getCachedBusyContentDayKeys(from: string, to: string): Pro
     return cached.busy
   }
 
+  const epoch = availabilityEpoch
   let pending = availabilityInflight.get(key)
   if (!pending) {
     pending = busyContentDayKeys(from, to).finally(() => {
@@ -22,6 +24,7 @@ export async function getCachedBusyContentDayKeys(from: string, to: string): Pro
     availabilityInflight.set(key, pending)
   }
   const busy = await pending
+  if (epoch !== availabilityEpoch) return busy
   if (availabilityCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = availabilityCache.keys().next().value
     if (oldest !== undefined) availabilityCache.delete(oldest)
@@ -31,6 +34,7 @@ export async function getCachedBusyContentDayKeys(from: string, to: string): Pro
 }
 
 export function invalidateContentDayAvailabilityCache(): void {
+  availabilityEpoch += 1
   availabilityCache.clear()
   availabilityInflight.clear()
 }

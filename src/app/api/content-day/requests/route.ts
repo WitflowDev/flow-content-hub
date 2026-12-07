@@ -1,12 +1,19 @@
 import { NextResponse } from 'next/server'
 import { busyContentDayKeys, contentDayCalendarConfigured } from '@/lib/calendar/content-day'
 import { canRequestContentDay, firstContentDay, isContentDayPlan, parseDateKey } from '@/lib/content-day'
-import { isContentDayDateReserved, saveContentDayRequest } from '@/lib/content-day-requests'
+import { isContentDayDateReserved, listAccountContentDays, saveContentDayRequest } from '@/lib/content-day-requests'
 import { getSessionUser } from '@/lib/firebase/session'
 import { reportError } from '@/lib/observe'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+
+export async function GET() {
+  const user = await getSessionUser()
+  if (!user) return NextResponse.json({ error: 'Sign in before requesting a Content Day.' }, { status: 401 })
+  const requests = await listAccountContentDays(user.uid).catch(() => [])
+  return NextResponse.json({ requests }, { headers: { 'Cache-Control': 'private, no-store' } })
+}
 
 export async function POST(request: Request) {
   const user = await getSessionUser()

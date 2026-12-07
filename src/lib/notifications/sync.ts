@@ -19,6 +19,7 @@ export async function syncAccountNotices(
 ): Promise<void> {
   if (!userId) return
   const db = adminDb()
+  const prefs = await readNoticePrefs(userId)
   const notices = db.collection('users').doc(userId).collection('notifications')
   const folderNoticeId = input.hasFolder ? 'folder-ready' : 'folder-missing'
   const fileIds = input.fileIds.slice(0, NOTICE_LOOKUP_LIMIT)
@@ -34,7 +35,8 @@ export async function syncAccountNotices(
   const batch = db.batch()
   let writes = 0
 
-  if (!ids.has(folderNoticeId)) {
+  const skipFolder = folderNoticeId === 'folder-ready' && !prefs.collectionReady
+  if (!ids.has(folderNoticeId) && !skipFolder) {
     batch.set(notices.doc(folderNoticeId), {
       kind: 'library',
       title: input.hasFolder ? 'Your library is ready' : 'Your content folder is not connected',
@@ -47,7 +49,7 @@ export async function syncAccountNotices(
     writes += 1
   }
 
-  if (input.hasFolder) {
+  if (input.hasFolder && prefs.newContent) {
     const missing = fileIds.filter((fileId) => !ids.has(`file:${fileId}`)).slice(0, NEW_FILE_LIMIT)
     for (const fileId of missing) {
       batch.set(notices.doc(`file:${fileId}`), {
@@ -83,6 +85,21 @@ export async function loadAccountNotices(): Promise<AccountNotice[]> {
       unread: item.get('readAt') == null,
     }))
     .filter((item) => item.title)
+}
+
+async function readNoticePrefs(userId: string): Promise<{ newContent: boolean; collectionReady: boolean }> {
+  try {
+    const snap = await adminDb().collection('users').doc(userId).get()
+    const value = snap.get('notificationPrefs')
+    if (!value || typeof value !== 'object') return { newContent: true, collectionReady: true }
+    const record = value as { newContent?: unknown; collectionReady?: unknown }
+    return {
+      newContent: record.newContent === false ? false : true,
+      collectionReady: record.collectionReady === false ? false : true,
+    }
+  } catch {
+    return { newContent: true, collectionReady: true }
+  }
 }
 
 function text(value: unknown): string {

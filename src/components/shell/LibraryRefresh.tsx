@@ -6,6 +6,14 @@ import { useRouter } from 'next/navigation'
 const DELAYS_MS = [3000, 5000, 8000, 12000, 18000]
 const MAX_POLLS = 24
 
+export const LIBRARY_STILL_PREPARING = 'Your library is still preparing.'
+
+export function libraryRefreshDecision(attempts: number, hidden: boolean): 'poll' | 'expired' | 'paused' {
+  if (hidden) return 'paused'
+  if (attempts >= MAX_POLLS) return 'expired'
+  return 'poll'
+}
+
 type StatusResponse = {
   status?: 'ready' | 'preparing' | 'failed'
   version?: number
@@ -92,7 +100,14 @@ export function LibraryRefresh({ active, version = 0 }: { active: boolean; versi
 
     const scheduleNext = () => {
       clearTimer()
-      if (stopped || document.hidden || attemptsRef.current >= MAX_POLLS) return
+      if (stopped) return
+      const decision = libraryRefreshDecision(attemptsRef.current, document.hidden)
+      if (decision === 'paused') return
+      if (decision === 'expired') {
+        stopped = true
+        setFailedError(LIBRARY_STILL_PREPARING)
+        return
+      }
       const delay = DELAYS_MS[Math.min(attemptsRef.current, DELAYS_MS.length - 1)] ?? 18000
       timerRef.current = window.setTimeout(async () => {
         if (stopped || document.hidden) return
@@ -107,7 +122,10 @@ export function LibraryRefresh({ active, version = 0 }: { active: boolean; versi
       if (document.hidden) {
         clearTimer()
         abortInFlight()
-      } else if (!stopped && attemptsRef.current < MAX_POLLS) {
+      } else if (!stopped && libraryRefreshDecision(attemptsRef.current, false) === 'expired') {
+        stopped = true
+        setFailedError(LIBRARY_STILL_PREPARING)
+      } else if (!stopped) {
         void checkStatus(false).then((outcome) => {
           if (outcome === 'continue' && !stopped) scheduleNext()
           else if (outcome !== 'continue') stopped = true

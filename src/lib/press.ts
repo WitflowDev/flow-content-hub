@@ -1,3 +1,5 @@
+import { lisbonDateKey } from '@/lib/content-day'
+
 export const PRESS_LICENSES = ['free', 'credit'] as const
 
 export type PressLicense = (typeof PRESS_LICENSES)[number]
@@ -55,7 +57,7 @@ export function pressLabel(license: PressLicense | ''): string {
 export function embargoActive(until: string, now = new Date()): boolean {
   const date = readEmbargoDate(until)
   if (!date) return false
-  return date > todayKey(now)
+  return date >= lisbonDateKey(now)
 }
 
 export function pressText(input: { caption: string; credit: string; license: PressLicense | ''; embargoUntil: string }): string {
@@ -143,6 +145,3 @@ function readEmbargoDate(value: unknown): string {
   return date
 }
 
-function todayKey(now: Date): string {
-  return now.toISOString().slice(0, 10)
-}

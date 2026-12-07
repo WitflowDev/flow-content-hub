@@ -46,6 +46,7 @@ vi.mock('@/lib/firebase/profile', () => ({
 }))
 vi.mock('@/lib/drive/cache', () => ({
   invalidateThumbnail: vi.fn(),
+  onThumbnailInvalidated: vi.fn(),
 }))
 vi.mock('@/lib/drive/client', () => ({
   isDriveFileId: (value: string) => /^[A-Za-z0-9_-]{10,128}$/.test(value),
@@ -119,6 +120,7 @@ function makeInMemoryDb() {
       collection: (name: string) => ({
         doc: (id: string) => makeDocRef(`${name}/${id}`),
       }),
+      getAll: async (...refs: Array<ReturnType<typeof makeDocRef>>) => Promise.all(refs.map((ref) => ref.get())),
       runTransaction: async <T>(fn: (tx: { get: (ref: ReturnType<typeof makeDocRef>) => ReturnType<ReturnType<typeof makeDocRef>['get']>; set: (ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>, options?: { merge?: boolean }) => void }) => Promise<T>) => {
         const tx = {
           get: (ref: ReturnType<typeof makeDocRef>) => ref.get(),
@@ -1183,9 +1185,22 @@ describe('idempotent finalization', () => {
     })
     expect(bad.ok).toBe(false)
 
+    vi.mocked(listClientFolder).mockResolvedValue({
+      collections: [],
+      files: [
+        { id: FILE_ID_1, name: 'one.jpg', collectionId: null },
+        { id: FILE_ID_2, name: 'two.jpg', collectionId: COLLECTION_FOLDER_ID },
+        { id: FILE_ID_3, name: 'draft.jpg', collectionId: 'draftFolder123456789' },
+      ],
+    } as never)
+    const mem = makeInMemoryDb()
+    mem.store.set(`collections/${COLLECTION_FOLDER_ID}`, { published: true })
+    mem.store.set('collections/draftFolder123456789', { published: false })
+    vi.mocked(adminDb).mockReturnValue(mem.db as never)
+
     const result = await finishUploadBatch({
       accountId: ACCOUNT_ID,
-      fileIds: [FILE_ID_1, FILE_ID_1, FILE_ID_2],
+      fileIds: [FILE_ID_1, FILE_ID_1, FILE_ID_2, FILE_ID_3],
     })
     expect(result).toEqual({ ok: true })
     expect(syncAccountNotices).toHaveBeenCalledWith(ACCOUNT_ID, {

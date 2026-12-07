@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import Link from 'next/link'
+import { FirebaseError } from 'firebase/app'
 import { confirmPasswordReset, signInWithEmailAndPassword, verifyPasswordResetCode } from 'firebase/auth'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icons'
@@ -12,6 +13,20 @@ import { auth } from '@/lib/firebase'
 import { establishSession } from '@/lib/firebase/browser-session'
 
 const invalidLink = 'This reset link is invalid or has expired.'
+
+function resetFailure(error: unknown, fallback: string): string {
+  if (!(error instanceof FirebaseError)) return fallback
+  switch (error.code) {
+    case 'auth/expired-action-code':
+      return 'This reset link has expired. Request a new one.'
+    case 'auth/invalid-action-code':
+      return 'This reset link was already used. Request a new one.'
+    case 'auth/weak-password':
+      return 'Use a password of at least 6 characters.'
+    default:
+      return fallback
+  }
+}
 
 export function ResetPasswordScreen() {
   const router = useRouter()
@@ -39,8 +54,8 @@ export function ResetPasswordScreen() {
         setEmail(accountEmail)
         setCode(oobCode)
         setReady(true)
-      } catch {
-        if (!cancelled) setError(invalidLink)
+      } catch (verifyError) {
+        if (!cancelled) setError(resetFailure(verifyError, invalidLink))
       }
     }
 
@@ -64,9 +79,9 @@ export function ResetPasswordScreen() {
     setError('')
     try {
       await confirmPasswordReset(auth(), code, password)
-    } catch {
+    } catch (saveError) {
       setPending(false)
-      setError('The password could not be saved. Request a new reset link and try again.')
+      setError(resetFailure(saveError, 'The password could not be saved. Request a new reset link and try again.'))
       return
     }
     try {

@@ -337,6 +337,7 @@ test('updateAdminUser reports an error when existing sessions cannot be signed o
     ok: false,
     message: 'The account was updated, but existing sessions could not be signed out.',
   })
+  expect(adminAuth().revokeRefreshTokens).toHaveBeenCalledTimes(2)
   expect(reportError).toHaveBeenCalledWith('admin.revoke', expect.any(Error))
 })
 

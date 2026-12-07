@@ -3,15 +3,17 @@
 import { createHash } from 'node:crypto'
 import { after } from 'next/server'
 import { FieldValue } from 'firebase-admin/firestore'
+import { formatVariantId } from '@/data/exports'
 import { isServiceRequestStatus } from '@/lib/admin/types'
 import { requireAdmin } from '@/lib/auth/admin'
-import { isDriveFileId, readDirectChildFolder, readFileInFolder, readFolderName } from '@/lib/drive/client'
-import { writeCollectionState } from '@/lib/drive/publish'
+import { isDriveFileId, listContainedMedia, readDirectChildFolder, readFileInFolder, readFolderName } from '@/lib/drive/client'
+import { readCollectionRecords, writeCollectionState } from '@/lib/drive/publish'
 import { adminDb } from '@/lib/firebase/admin'
 import { readUserProfile } from '@/lib/firebase/profile'
 import { getSessionUser } from '@/lib/firebase/session'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob } from '@/lib/jobs/queue'
+import { syncAccountNotices } from '@/lib/notifications/sync'
 import { reportError } from '@/lib/observe'
 import { formatPhone } from '@/lib/phone/countries'
 import { isServiceName } from '@/lib/requests/services'
@@ -136,12 +138,22 @@ export async function setCollectionPublished(input: {
   const folder = await readDirectChildFolder(profile.driveFolderId, input.folderId)
   if (!folder) return { ok: false, message: 'That collection is not in this client folder.' }
 
+  const before = await readCollectionRecords([folder.id])
+  const wasPublished = before.get(folder.id)?.published === true
   await writeCollectionState({
     folderId: folder.id,
     accountId: input.accountId,
     title: folder.name,
     published: input.published,
   })
+  if (input.published && !wasPublished) {
+    const files = await listContainedMedia(folder.id)
+    await syncAccountNotices(input.accountId, {
+      fileIds: files.filter((file) => !formatVariantId(file.name)).map((file) => file.id),
+      folderName: profile.companyName || null,
+      hasFolder: true,
+    })
+  }
   const jobId = await enqueueJob({
     kind: 'sync-library',
     folderId: profile.driveFolderId,

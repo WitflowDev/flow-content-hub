@@ -68,5 +68,14 @@ export async function readShare(token: string): Promise<ShareRecord | null> {
 function expiryMillis(value: unknown): number | null {
   if (value == null) return null
   if (value instanceof Timestamp) return value.toMillis()
+  if (typeof value === 'object') {
+    const record = value as { seconds?: unknown; nanoseconds?: unknown }
+    const seconds = record.seconds
+    const nanoseconds = record.nanoseconds
+    if (typeof seconds === 'number' && Number.isFinite(seconds)) {
+      const nanos = typeof nanoseconds === 'number' && Number.isFinite(nanoseconds) ? nanoseconds : 0
+      return seconds * 1000 + Math.floor(nanos / 1_000_000)
+    }
+  }
   return 0
 }

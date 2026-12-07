@@ -24,6 +24,12 @@ export async function GET(_request: Request, context: RouteContext) {
     if (!folder) return new Response('Not found', { status: 404 })
 
     const visibleFiles = listed.filter((file) => !formatVariantId(file.name))
+    if (visibleFiles.length > MAX_SHARED_ZIP_FILES) {
+      return new Response('This collection has too many files to download at once. Download them individually.', {
+        status: 413,
+        headers: { 'Cache-Control': 'private, no-store', 'Content-Type': 'text/plain; charset=utf-8' },
+      })
+    }
     const copy = await readAssetCopy(visibleFiles.map((file) => file.id))
     const allowedIds = visibleFiles
       .filter((file) => !embargoActive(copy.get(file.id)?.press.embargoUntil ?? ''))

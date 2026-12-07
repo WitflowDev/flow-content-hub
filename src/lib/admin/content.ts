@@ -9,7 +9,8 @@ import { parseRole } from '@/lib/auth'
 import { invalidateThumbnail } from '@/lib/drive/cache'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob } from '@/lib/jobs/queue'
-import { isDriveFileId, listContainedMedia, readDirectChildFolder, readFolderName } from '@/lib/drive/client'
+import { isDriveFileId, listClientFolder, listContainedMedia, readDirectChildFolder, readFolderName } from '@/lib/drive/client'
+import { clearFolderIndexMemory } from '@/lib/library-index/store'
 import { lookupStandardStarts } from '@/lib/admin/uploads'
 import { companyFolderName, renameOwnedItem, trashOwnedItem } from '@/lib/drive/owner'
 import {
@@ -172,8 +173,12 @@ export async function finishUploadBatch(input: { accountId: string; fileIds: str
     return { ok: false, message: 'This account has no Drive folder.' }
   }
   try {
+    const listed = await listClientFolder(clientFolderId)
+    const records = await readCollectionRecords(
+      [...new Set(listed.files.flatMap((file) => (file.collectionId ? [file.collectionId] : [])))],
+    )
     await syncAccountNotices(input.accountId, {
-      fileIds,
+      fileIds: publishedFileIds(fileIds, listed.files, records),
       folderName: profile.companyName || null,
       hasFolder: true,
     })
@@ -375,9 +380,25 @@ export async function deleteAdminCollection(input: { accountId: string; folderId
 }
 
 async function refreshLibrary(folderId: string, fileIds: string[] = []): Promise<void> {
-  for (const fileId of fileIds) invalidateThumbnail(fileId)
+  clearFolderIndexMemory(folderId)
+  for (const fileId of fileIds) invalidateThumbnail(fileId, folderId)
   const jobId = await enqueueJob({ kind: 'sync-library', folderId, uid: 'admin' })
   after(() => drainJob(jobId))
+}
+
+function publishedFileIds(
+  fileIds: string[],
+  files: Array<{ id: string; collectionId: string | null }>,
+  records: Map<string, { published: boolean }>,
+): string[] {
+  const byId = new Map(files.map((file) => [file.id, file]))
+  return fileIds.filter((id) => {
+    const file = byId.get(id)
+    if (!file) return false
+    if (!file.collectionId) return true
+    const record = records.get(file.collectionId)
+    return record ? record.published !== false : true
+  })
 }
 
 async function locateCollection(

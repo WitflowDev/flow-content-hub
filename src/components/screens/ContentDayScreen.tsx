@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ContentDayBooking } from '@/components/content-day/ContentDayBooking'
 import {
   clientContentDayStatus,
@@ -12,6 +12,38 @@ import {
 
 export function ContentDayScreen({ initialRequests = [] }: { initialRequests?: ContentDayRequest[] }) {
   const [requests, setRequests] = useState<ContentDayRequest[]>(initialRequests)
+  const needsPoll = requests.some((item) => item.status === 'requested' || item.status === 'confirming')
+
+  useEffect(() => {
+    setRequests(initialRequests)
+  }, [initialRequests])
+
+  useEffect(() => {
+    if (!needsPoll) return undefined
+    let cancelled = false
+    const tick = () => {
+      if (cancelled || document.hidden) return
+      void fetch('/api/content-day/requests', { cache: 'no-store' })
+        .then(async (response) => {
+          if (!response.ok) return null
+          return (await response.json()) as { requests?: ContentDayRequest[] }
+        })
+        .then((body) => {
+          if (!cancelled && Array.isArray(body?.requests)) setRequests(body.requests)
+        })
+        .catch(() => undefined)
+    }
+    const timer = window.setInterval(tick, 15_000)
+    const onVisibility = () => {
+      if (!document.hidden) tick()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [needsPoll])
 
   function handleRequestSaved(saved: ContentDayRequest) {
     setRequests((current) => [saved, ...current.filter((item) => item.id !== saved.id)])

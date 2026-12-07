@@ -33,6 +33,17 @@ function revalidateContentDayViews(): void {
   }
 }
 
+function confirmedResult(): Result {
+  invalidateContentDayAvailabilityCache()
+  revalidateContentDayViews()
+  return { ok: true }
+}
+
+async function rejectTakenDate(id: string): Promise<Result> {
+  await rejectContentDayRequest(id, 'date-taken').catch(() => undefined)
+  return { ok: false, message: 'That day is already taken on the calendar.' }
+}
+
 export async function confirmContentDay(input: { id: string }): Promise<Result> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can confirm a Content Day.' }
@@ -41,10 +52,8 @@ export async function confirmContentDay(input: { id: string }): Promise<Result> 
   }
 
   const claim = await claimContentDayForConfirm(input.id)
-  if (claim.status === 'already-confirmed') return { ok: true }
-  if (claim.status === 'date-taken') {
-    return { ok: false, message: 'That day is already taken on the calendar.' }
-  }
+  if (claim.status === 'already-confirmed') return confirmedResult()
+  if (claim.status === 'date-taken') return rejectTakenDate(input.id)
   if (claim.status === 'not-open') {
     return { ok: false, message: 'That Content Day request is no longer open.' }
   }
@@ -63,16 +72,16 @@ export async function confirmContentDay(input: { id: string }): Promise<Result> 
       if (existing.requestId === request.id) {
         createdEventId = existing.id
         await markContentDayConfirmed(request.id, request.date, existing.id, claimToken)
-        return { ok: true }
+        return confirmedResult()
       }
       await releaseContentDayClaim(request.id, request.date, claimToken).catch(() => undefined)
-      return { ok: false, message: 'That day is already taken on the calendar.' }
+      return rejectTakenDate(request.id)
     }
 
     const busy = await busyContentDayKeys(request.date, request.date)
     if (busy.includes(request.date)) {
       await releaseContentDayClaim(request.id, request.date, claimToken).catch(() => undefined)
-      return { ok: false, message: 'That day is already taken on the calendar.' }
+      return rejectTakenDate(request.id)
     }
 
     createdEventId = await createContentDayEvent({
@@ -84,15 +93,14 @@ export async function confirmContentDay(input: { id: string }): Promise<Result> 
       plan: contentDayPlans[request.plan].name,
     })
     await markContentDayConfirmed(request.id, request.date, createdEventId, claimToken)
-    invalidateContentDayAvailabilityCache()
-    revalidateContentDayViews()
+    return confirmedResult()
   } catch (error) {
     if (!createdEventId) {
       const existing = await getContentDayEvent(request.date).catch(() => null)
       if (existing && existing.requestId === request.id) {
         try {
           await markContentDayConfirmed(request.id, request.date, existing.id, claimToken)
-          return { ok: true }
+          return confirmedResult()
         } catch {
           // Leave in confirming so a retry can reconcile without reopening the slot.
         }
@@ -104,7 +112,6 @@ export async function confirmContentDay(input: { id: string }): Promise<Result> 
     if (message.length > 0 && message.length <= 180) return { ok: false, message }
     return { ok: false, message: 'The Content Day could not be added to Google Calendar.' }
   }
-  return { ok: true }
 }
 
 export async function rejectContentDay(input: { id: string }): Promise<Result> {
@@ -139,9 +146,11 @@ export async function deleteContentDay(input: { id: string }): Promise<Result> {
       return { ok: false, message: 'The Content Day could not be removed.' }
     }
   }
+  let removedEvent = false
   if (calendarReady) {
     try {
       await deleteContentDayEvent(eventId)
+      removedEvent = true
     } catch (error) {
       const message = error instanceof Error ? error.message : ''
       if (message.length > 0 && message.length <= 180) return { ok: false, message }
@@ -149,7 +158,20 @@ export async function deleteContentDay(input: { id: string }): Promise<Result> {
     }
   }
 
-  await cancelConfirmedContentDayRecord(row.id, row.date)
+  try {
+    await cancelConfirmedContentDayRecord(row.id, row.date)
+  } catch (error) {
+    if (!removedEvent) {
+      const message = error instanceof Error ? error.message : ''
+      if (message.length > 0 && message.length <= 180) return { ok: false, message }
+      return { ok: false, message: 'The Content Day could not be removed.' }
+    }
+    try {
+      await cancelConfirmedContentDayRecord(row.id, row.date)
+    } catch {
+      return { ok: false, message: 'The Content Day could not be removed.' }
+    }
+  }
   invalidateContentDayAvailabilityCache()
   revalidateContentDayViews()
   return { ok: true }

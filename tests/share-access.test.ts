@@ -129,6 +129,33 @@ test('readShare reflects collection unpublication immediately without stale in-m
   expect(second).toBeNull()
 })
 
+test('readShare accepts a plain seconds and nanoseconds expiry', async () => {
+  const seconds = Math.floor(Date.now() / 1000) + 86_400
+  const dbMock = {
+    collection: (name: string) => ({
+      doc: () => ({
+        get: async () => ({
+          exists: true,
+          get: (field: string) => {
+            if (name === 'shares') {
+              if (field === 'folderId') return folderId
+              if (field === 'expiresAt') return { seconds, nanoseconds: 0 }
+            }
+            if (field === 'shareToken') return 'c'.repeat(43)
+            if (field === 'published') return true
+            if (field === 'profileId') return 'owner123456'
+            return undefined
+          },
+        }),
+      }),
+    }),
+  }
+  vi.mocked(adminDb).mockReturnValue(dbMock as unknown as ReturnType<typeof adminDb>)
+  const share = await readShare('c'.repeat(43))
+  expect(share?.folderId).toBe(folderId)
+  expect(share?.expiresAtMs).toBe(seconds * 1000)
+})
+
 test('sharedFileAllowed blocks files under active embargo', async () => {
   const futureDate = '2099-12-31'
   vi.mocked(readAssetCopy).mockResolvedValue(

@@ -257,7 +257,11 @@ export function ContentScreen() {
               <MediaListRow key={item.id} item={item} />
             ),
           )
-        ) : preparing && media.length === 0 ? null : (
+        ) : preparing && media.length === 0 ? null : !filtering && media.length === 0 ? (
+          <div className="empty-state card">
+            <h3>Your library is empty. Flow will publish content here.</h3>
+          </div>
+        ) : (
           <EmptyState onClear={clearFilters} />
         )}
       </div>

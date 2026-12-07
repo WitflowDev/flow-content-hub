@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { readFolderName } from '@/lib/drive/client'
 import { loadDriveLibrary, type LibrarySnapshot } from '@/lib/drive/library'
 import { drainJob } from '@/lib/jobs/loop'
-import { enqueueJob } from '@/lib/jobs/queue'
+import { enqueueJob, readJob } from '@/lib/jobs/queue'
 import { readLibraryIndex } from '@/lib/library-index/store'
 
 const { tasks } = vi.hoisted(() => ({
@@ -47,6 +47,7 @@ beforeEach(() => {
   tasks.length = 0
   vi.clearAllMocks()
   vi.mocked(readFolderName).mockResolvedValue('Client')
+  vi.mocked(readJob).mockResolvedValue(null)
   vi.mocked(enqueueJob).mockResolvedValue('sync-library_folder1234567890')
 })
 
@@ -99,4 +100,29 @@ test('a missing index is synced inside after(), and a stale index is only enqueu
   await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
   expect(tasks).toHaveLength(0)
   expect(enqueueJob).not.toHaveBeenCalled()
+})
+
+test('a running sync-library job keeps the current index in preparing', async () => {
+  vi.mocked(readJob).mockResolvedValue({ status: 'running' } as never)
+  vi.mocked(readLibraryIndex).mockResolvedValue(stored(123))
+  const view = await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
+  expect(view.preparing).toBe(true)
+  expect(view.hasFolder).toBe(true)
+  expect(view.version).toBe(123)
+  expect(tasks).toHaveLength(0)
+})
+
+test('a transient Drive folder lookup stays preparing', async () => {
+  vi.mocked(readFolderName).mockRejectedValue(new Error('Google Drive request failed (503)'))
+  vi.mocked(readLibraryIndex).mockResolvedValue(null)
+  const view = await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
+  expect(view.hasFolder).toBe(true)
+  expect(view.preparing).toBe(true)
+})
+
+test('a missing Drive folder is not treated as preparing', async () => {
+  vi.mocked(readFolderName).mockRejectedValue(new Error('That folder is not available.'))
+  const view = await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
+  expect(view.hasFolder).toBe(false)
+  expect(view.preparing).toBe(false)
 })

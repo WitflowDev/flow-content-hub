@@ -1,5 +1,6 @@
 import 'server-only'
 import { randomUUID } from 'node:crypto'
+import { onThumbnailInvalidated } from '@/lib/drive/cache'
 import type { LibrarySnapshot } from '@/lib/drive/library'
 import { adminDb } from '@/lib/firebase/admin'
 
@@ -20,8 +21,9 @@ export type StoredLibrary = {
 
 type StoredThumb = { mimeType: string; base64: string }
 
-const indexCache = new Map<string, { value: StoredLibrary | null; expiresAt: number }>()
+const indexCache = new Map<string, { value: StoredLibrary; expiresAt: number }>()
 const indexInflight = new Map<string, Promise<StoredLibrary | null>>()
+const indexEpoch = new Map<string, number>()
 const thumbCache = new Map<string, { value: StoredThumb; bytes: number; expiresAt: number }>()
 const thumbInflight = new Map<string, Promise<StoredThumb | null>>()
 let thumbCacheBytes = 0
@@ -74,17 +76,53 @@ function deleteThumbMemory(folderId: string, fileId: string): void {
   }
 }
 
-function writeIndexMemory(folderId: string, value: StoredLibrary | null): void {
-  if (indexCache.size >= MAX_MEMORY_INDEXES) {
+function writeIndexMemory(folderId: string, value: StoredLibrary): void {
+  const cached = indexCache.get(folderId)
+  if (cached && cached.expiresAt > Date.now() && value.syncedAt < cached.value.syncedAt) return
+  if (!indexCache.has(folderId) && indexCache.size >= MAX_MEMORY_INDEXES) {
     const oldest = indexCache.keys().next().value
     if (oldest !== undefined) indexCache.delete(oldest)
   }
   indexCache.set(folderId, { value, expiresAt: Date.now() + MEMORY_CACHE_TTL_MS })
 }
 
+export function clearFolderIndexMemory(folderId: string): void {
+  indexCache.delete(folderId)
+  indexInflight.delete(folderId)
+  indexEpoch.set(folderId, (indexEpoch.get(folderId) ?? 0) + 1)
+}
+
+export async function deleteStoredThumb(folderId: string, fileId: string): Promise<void> {
+  deleteThumbMemory(folderId, fileId)
+  if (!folderId || !fileId) return
+  await adminDb()
+    .collection('libraryIndex')
+    .doc(folderId)
+    .collection('thumbs')
+    .doc(fileId)
+    .delete()
+    .catch(() => undefined)
+}
+
+function forgetThumbMemoryByFile(fileId: string): void {
+  for (const key of thumbCache.keys()) {
+    if (!key.endsWith(`:${fileId}`)) continue
+    const folderId = key.slice(0, key.length - fileId.length - 1)
+    deleteThumbMemory(folderId, fileId)
+  }
+}
+
+if (typeof onThumbnailInvalidated === 'function') {
+  onThumbnailInvalidated((fileId, folderId) => {
+    forgetThumbMemoryByFile(fileId)
+    if (folderId) void deleteStoredThumb(folderId, fileId)
+  })
+}
+
 export function clearLibraryIndexCache(): void {
   indexCache.clear()
   indexInflight.clear()
+  indexEpoch.clear()
   thumbCache.clear()
   thumbInflight.clear()
   thumbCacheBytes = 0
@@ -274,9 +312,10 @@ export async function readLibraryIndex(folderId: string): Promise<StoredLibrary 
   const inflight = indexInflight.get(folderId)
   if (inflight) return inflight
 
+  const epoch = indexEpoch.get(folderId) ?? 0
   const pending = fetchLibraryIndex(folderId)
     .then((result) => {
-      writeIndexMemory(folderId, result)
+      if (result && (indexEpoch.get(folderId) ?? 0) === epoch) writeIndexMemory(folderId, result)
       return result
     })
     .finally(() => {

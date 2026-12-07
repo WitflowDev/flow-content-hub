@@ -102,39 +102,45 @@ async function putSingleAttempt(
   onProgress: ((loadedBytes: number) => void) | undefined,
 ): Promise<string> {
   let retries = 0
+  let offset = 0
   while (true) {
     if (signal?.aborted) throw new Error('The upload was cancelled.')
-    let body: Blob = file
-    let contentRange: string | undefined
-    let progressBase = 0
+    if (file.size > 0 && offset >= file.size) throw new Error('The file could not be saved to Drive.')
+    const end = file.size === 0 ? 0 : file.size
+    const body = offset > 0 ? file.slice(offset) : file
+    const contentRange = file.size === 0 ? 'bytes */0' : `bytes ${offset}-${end - 1}/${file.size}`
     try {
-      if (retries > 0) {
-        const probe = await queryResumableOffset(uploadUrl, file.size, signal)
-        if (probe.done) {
-          onProgress?.(file.size)
-          return probe.fileId
-        }
-        if (probe.offset > 0 && probe.offset < file.size) {
-          body = file.slice(probe.offset)
-          contentRange = `bytes ${probe.offset}-${file.size - 1}/${file.size}`
-          progressBase = probe.offset
-        }
-      }
       const result = await sendPut({
         uploadUrl,
         body,
         mimeType,
         contentRange,
         signal,
-        onChunkProgress: (loaded) => onProgress?.(progressBase + loaded),
+        onChunkProgress: (loaded) => onProgress?.(offset + loaded),
       })
       if (result.status === 200 || result.status === 201) {
         onProgress?.(file.size)
         return extractDriveId(result.responseText)
       }
+      if (result.status === 308) {
+        const committed = parseCommittedEnd(result.rangeHeader)
+        const next = committed !== null ? committed + 1 : end
+        if (next <= offset) throw new Error('The file could not be saved to Drive (308).')
+        offset = next
+        onProgress?.(Math.min(offset, file.size))
+        retries = 0
+        continue
+      }
       if (isRetryableStatus(result.status) && retries < MAX_RETRIES) {
         retries += 1
         await waitWithSignal(backoffMs(retries), signal)
+        const probe = await queryResumableOffset(uploadUrl, file.size, signal)
+        if (probe.done) {
+          onProgress?.(file.size)
+          return probe.fileId
+        }
+        offset = probe.offset
+        onProgress?.(offset)
         continue
       }
       throw new Error(`The file could not be saved to Drive (${result.status}).`)
@@ -142,6 +148,13 @@ async function putSingleAttempt(
       if (error instanceof NetworkUploadError && retries < MAX_RETRIES && !signal?.aborted) {
         retries += 1
         await waitWithSignal(backoffMs(retries), signal)
+        const probe = await queryResumableOffset(uploadUrl, file.size, signal)
+        if (probe.done) {
+          onProgress?.(file.size)
+          return probe.fileId
+        }
+        offset = probe.offset
+        onProgress?.(offset)
         continue
       }
       throw error
