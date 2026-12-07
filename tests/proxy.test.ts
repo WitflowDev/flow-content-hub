@@ -68,6 +68,13 @@ test('proxy verifies the session cookie locally and rejects cookies that fail th
   expect(revokedApi.status).toBe(401)
 })
 
+test('an expired session can clear its cookie without a valid session', async () => {
+  const response = await proxy(new NextRequest('http://localhost/api/auth/expired'))
+  expect(response.status).not.toBe(401)
+  expect(response.status).not.toBe(307)
+  expect(response.headers.get('location')).toBeNull()
+})
+
 test('privacy and terms pages are publicly accessible without a session', async () => {
   const forwarded = vi.spyOn(NextResponse, 'next')
 

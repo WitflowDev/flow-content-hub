@@ -36,6 +36,9 @@ function memoryDb() {
     set: async (data: DocData, opts?: { merge?: boolean }) => {
       store.set(path, opts?.merge ? { ...store.get(path), ...data } : { ...data })
     },
+    delete: async () => {
+      store.delete(path)
+    },
   })
   const db = {
     collection: (name: string) => ({
@@ -43,16 +46,21 @@ function memoryDb() {
     }),
     runTransaction: async (
       fn: (tx: {
-        get: (target: { path: string }) => Promise<{ get: (field: string) => unknown }>
+        get: (target: { path: string }) => Promise<{ exists: boolean; get: (field: string) => unknown }>
         set: (target: { path: string }, data: DocData, opts?: { merge?: boolean }) => void
+        delete: (target: { path: string }) => void
       }) => Promise<unknown>,
     ) =>
       fn({
         get: async (target) => ({
+          exists: store.has(target.path),
           get: (field: string) => store.get(target.path)?.[field],
         }),
         set: (target, data, opts) => {
           store.set(target.path, opts?.merge ? { ...store.get(target.path), ...data } : { ...data })
+        },
+        delete: (target) => {
+          store.delete(target.path)
         },
       }),
   }
@@ -83,8 +91,7 @@ test('registerAccount fails when Drive owner access is not configured', async ()
     message: 'Your content folder could not be created. Try again in a moment.',
   })
   expect(createClientDriveFolder).not.toHaveBeenCalled()
-  expect(store.get('users/user1234567890')?.driveFolderId).toBeUndefined()
-  expect(store.get('users/user1234567890')?.companyName).toBeUndefined()
+  expect(store.has('users/user1234567890')).toBe(false)
   expect(reportError).toHaveBeenCalledWith('register.folder', expect.any(Error))
 })
 
@@ -100,7 +107,22 @@ test('registerAccount fails when the client Drive folder cannot be created', asy
     status: 'error',
     message: 'Your content folder could not be created. Try again in a moment.',
   })
-  expect(store.get('users/user1234567890')?.driveFolderId).toBeUndefined()
-  expect(store.get('users/user1234567890')?.companyName).toBeUndefined()
+  expect(store.has('users/user1234567890')).toBe(false)
   expect(reportError).toHaveBeenCalledWith('register.folder', expect.any(Error))
+})
+
+test('registerAccount keeps a usable profile when the Drive folder cannot be created', async () => {
+  const { db, store } = memoryDb()
+  store.set('users/user1234567890', { email: 'ada@example.com', companyName: 'Client Co' })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+  vi.mocked(ownerAccessConfigured).mockReturnValue(true)
+  vi.mocked(createClientDriveFolder).mockRejectedValue(new Error('Drive unavailable'))
+
+  const result = await registerAccount(details)
+
+  expect(result.status).toBe('error')
+  expect(store.get('users/user1234567890')?.email).toBe('ada@example.com')
+  expect(store.get('users/user1234567890')?.companyName).toBe('Client Co')
+  expect(store.get('users/user1234567890')?.driveFolderId).toBeUndefined()
+  expect(store.get('users/user1234567890')?.folderProvisioningUntil).toBe(0)
 })

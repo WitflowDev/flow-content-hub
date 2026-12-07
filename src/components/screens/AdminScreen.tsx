@@ -11,7 +11,13 @@ import { AdminCollectionBoard } from '@/components/screens/AdminCollectionBoard'
 import { confirmContentDay, deleteContentDay, rejectContentDay } from '@/lib/admin/content-day'
 import { deleteAdminCollection } from '@/lib/admin/content'
 import { setCollectionPublished, setRequestStatus } from '@/lib/admin/actions'
-import { contentDayPlans, formatContentDay, parseDateKey, type ContentDayRequest } from '@/lib/content-day'
+import {
+  contentDayPlans,
+  formatContentDay,
+  parseDateKey,
+  type ContentDayRequest,
+  type ContentDayRequestStatus,
+} from '@/lib/content-day'
 import { useDialog } from '@/lib/use-dialog'
 import type { DownloadEvent } from '@/lib/admin/downloads'
 import type { AdminAccount, AdminCollectionRow, AdminUser, ServiceRequestRow, ServiceRequestStatus } from '@/lib/admin/types'
@@ -38,6 +44,26 @@ function metricLine(metrics: MetricReading[]): string {
   const misses = metrics.find((metric) => metric.name === 'library.index.miss')
   const average = list && list.count > 0 ? Math.round(list.total / list.count) : 0
   return `Drive list ${average} ms average · ${rejected?.count ?? 0} rejected sessions · index ${hits?.count ?? 0} hits / ${misses?.count ?? 0} misses`
+}
+
+export function confirmedContentDayBadge(status: ContentDayRequestStatus): {
+  label: 'Cancelling' | 'Confirmed'
+  className: string
+} {
+  switch (status) {
+    case 'cancelling':
+      return { label: 'Cancelling', className: 'status open' }
+    case 'requested':
+    case 'confirming':
+    case 'confirmed':
+    case 'rejected':
+    case 'cancelled':
+      return { label: 'Confirmed', className: 'status published' }
+    default: {
+      const unexpected: never = status
+      return unexpected
+    }
+  }
 }
 
 function StatCard({ label, value, sub }: { label: string; value: string; sub: string }) {
@@ -298,6 +324,7 @@ export function AdminScreen({
         {confirmedContentDays.map((day) => {
           const date = parseDateKey(day.date)
           const deleting = deletingDayId === day.id
+          const badge = confirmedContentDayBadge(day.status)
           return (
             <div className="request-row day-request" key={day.id}>
               <div>
@@ -307,7 +334,7 @@ export function AdminScreen({
                 </small>
               </div>
               <div className="day-request-actions">
-                <span className="status published">Confirmed</span>
+                <span className={badge.className}>{badge.label}</span>
                 <button type="button" className="btn danger" disabled={deleting} onClick={() => setDeleteDayTarget(day)}>
                   Cancel / Delete
                 </button>

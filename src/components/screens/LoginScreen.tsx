@@ -15,13 +15,29 @@ import { AuthShell } from '@/components/shell/AuthShell'
 import { readContentDayDraft } from '@/lib/content-day'
 import { registerAccount } from '@/lib/auth/register'
 import { auth } from '@/lib/firebase'
-import { establishSession } from '@/lib/firebase/browser-session'
+import { endSession, establishSession } from '@/lib/firebase/browser-session'
 
 type AuthMode = 'login' | 'signup' | 'forgot'
 
 export async function enterPlatform(router: { push: (href: string) => void; refresh: () => void }) {
   router.push(readContentDayDraft() ? '/content-day' : '/home')
   router.refresh()
+}
+
+export async function handleRegisterResult(
+  result: Awaited<ReturnType<typeof registerAccount>>,
+): Promise<string | null> {
+  switch (result.status) {
+    case 'session':
+      return null
+    case 'error':
+      await endSession()
+      return result.message
+    default: {
+      const unexpected: never = result
+      return unexpected
+    }
+  }
 }
 
 function copyFor(mode: AuthMode): { title: string; text: string } {
@@ -101,9 +117,10 @@ export function LoginScreen({ initialMode = 'login' }: { initialMode?: AuthMode 
           address: String(form.get('address') ?? ''),
           postalCode: String(form.get('postalCode') ?? ''),
         })
-        if (result.status === 'error') {
+        const message = await handleRegisterResult(result)
+        if (message) {
           setPending(false)
-          setError(result.message)
+          setError(message)
           return
         }
       } catch (error) {

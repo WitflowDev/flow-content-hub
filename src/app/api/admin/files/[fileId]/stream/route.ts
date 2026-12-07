@@ -1,4 +1,4 @@
-import { requireAdmin } from '@/lib/auth/admin'
+import { requireFastAdmin } from '@/lib/auth/admin'
 import { isDriveFileId, openClientVideo, readFolderName } from '@/lib/drive/client'
 import { adminDb } from '@/lib/firebase/admin'
 import { contentDisposition } from '@/lib/http/disposition'
@@ -12,7 +12,7 @@ type RouteContext = {
 }
 
 export async function GET(request: Request, context: RouteContext) {
-  const admin = await requireAdmin()
+  const admin = await requireFastAdmin()
   if (!admin) return new Response('Not found', { status: 404 })
 
   const { fileId } = await context.params

@@ -11,7 +11,7 @@ import type { SessionProfile } from '@/state/Session'
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await getSessionUser()
-  if (!user) redirect('/login')
+  if (!user) redirect('/api/auth/expired')
 
   const [profile, previewTarget] = await Promise.all([ensureUserProfile(user), readPreviewTarget()])
   const viewed = previewTarget ?? profile

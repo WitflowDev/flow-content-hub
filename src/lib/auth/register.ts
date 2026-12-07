@@ -48,7 +48,7 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
   }
 
   if (!ownerAccessConfigured()) {
-    await releaseProvisionLock(ref)
+    await discardIncompleteAccount(ref)
     reportError('register.folder', new Error('Google Drive owner access is not configured.'))
     return { status: 'error', message: 'Your content folder could not be created. Try again in a moment.' }
   }
@@ -57,12 +57,12 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
   try {
     driveFolderId = (await createClientDriveFolder(companyName)).id
   } catch (error) {
-    await releaseProvisionLock(ref)
+    await discardIncompleteAccount(ref)
     reportError('register.folder', error)
     return { status: 'error', message: 'Your content folder could not be created. Try again in a moment.' }
   }
   if (!driveFolderId) {
-    await releaseProvisionLock(ref)
+    await discardIncompleteAccount(ref)
     reportError('register.folder', new Error('Google Drive did not return a client folder.'))
     return { status: 'error', message: 'Your content folder could not be created. Try again in a moment.' }
   }
@@ -104,6 +104,34 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
 
 async function releaseProvisionLock(ref: DocumentReference): Promise<void> {
   await ref.set({ folderProvisioningUntil: 0 }, { merge: true }).catch(() => undefined)
+}
+
+async function discardIncompleteAccount(ref: DocumentReference): Promise<void> {
+  try {
+    await adminDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists) return
+      if (accountIsUsable(snap)) {
+        tx.set(ref, { folderProvisioningUntil: 0 }, { merge: true })
+        return
+      }
+      tx.delete(ref)
+    })
+  } catch {
+    await releaseProvisionLock(ref)
+  }
+}
+
+function accountIsUsable(snap: { get: (field: string) => unknown }): boolean {
+  const folder = snap.get('driveFolderId')
+  if (typeof folder === 'string' && folder.trim()) return true
+  const company = snap.get('companyName')
+  if (typeof company === 'string' && company.trim()) return true
+  const email = snap.get('email')
+  if (typeof email === 'string' && email.trim()) return true
+  if (snap.get('onboardingDone') === true) return true
+  if (snap.get('role') === 'admin') return true
+  return false
 }
 
 function validateSignupDetails(
