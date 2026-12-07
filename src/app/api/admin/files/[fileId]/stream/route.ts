@@ -5,6 +5,7 @@ import { contentDisposition } from '@/lib/http/disposition'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+export const maxDuration = 300
 
 type RouteContext = {
   params: Promise<{ fileId: string }>

@@ -7,8 +7,8 @@ import {
   runSeveralFormatUpload,
   runSingleFormatUpload,
 } from '@/lib/admin/upload-orchestrator'
-import { sealUploadTicket } from '@/lib/admin/upload-ticket'
-import { completeAdminUpload, prepareAdminUpload } from '@/lib/admin/uploads'
+import { openBatchTicket, openUploadTicket, sealBatchTicket, sealUploadTicket } from '@/lib/admin/upload-ticket'
+import { completeAdminUpload, openAdminUpload, prepareAdminUpload } from '@/lib/admin/uploads'
 import { requireAdmin } from '@/lib/auth/admin'
 import {
   fileBelongsToFolder,
@@ -311,6 +311,184 @@ describe('upload orchestrator', () => {
       expect(result.finalizationError).toBe('Firestore unavailable')
       expect(result.pendingFinalization?.completeBatch).toBe(false)
       expect(saveMapsMock).not.toHaveBeenCalled()
+      expect(result.uploadedIds).toEqual(expect.arrayContaining([FILE_ID_1, FILE_ID_3]))
+      expect(putToDrive).toHaveBeenCalledTimes(3)
+    }
+  })
+
+  test('keeps uploading the other files when one file fails', async () => {
+    const controller = new AbortController()
+    const putToDrive = vi.fn(async (file: File) => {
+      if (file.name === 'b.jpg') throw new Error('Network dropped')
+      return file.name === 'a.jpg' ? FILE_ID_1 : FILE_ID_3
+    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const payload = init?.body ? JSON.parse(String(init.body)) : {}
+      if (init?.signal?.aborted) throw new DOMException('The upload was cancelled.', 'AbortError')
+      if (url === '/api/admin/uploads' && payload.prepare) {
+        return jsonResponse({ batchToken: 'batch-token', destinationId: COLLECTION_FOLDER_ID })
+      }
+      if (url === '/api/admin/uploads') {
+        return jsonResponse({
+          ticket: `ticket-${payload.fileName}.sig`,
+          uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+          mimeType: 'image/jpeg',
+        })
+      }
+      if (url === '/api/admin/uploads/complete') return jsonResponse({ ok: true, fileId: payload.fileId })
+      return jsonResponse({ error: 'Not found' }, 404)
+    })
+
+    const result = await runSingleFormatUpload(
+      {
+        accountId: ACCOUNT_ID,
+        destination: COLLECTION_FOLDER_ID,
+        collectionName: '',
+        collectionDescription: '',
+        tags: '',
+        suggestedUse: '',
+        useMode: 'shared',
+        fileUses: [],
+        standardNames: false,
+        picked: [makeFile('a.jpg'), makeFile('b.jpg'), makeFile('c.jpg')],
+        maps: [],
+        coverIndex: 0,
+        signal: controller.signal,
+      },
+      {
+        fetchImpl: fetchMock as typeof fetch,
+        putToDrive,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: vi.fn().mockResolvedValue({ ok: true }),
+      },
+    )
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.uploadedIds).toEqual(expect.arrayContaining([FILE_ID_1, FILE_ID_3]))
+      expect(result.failedItems).toEqual([{ name: 'b.jpg', reason: 'Network dropped' }])
+    }
+    expect(controller.signal.aborted).toBe(false)
+  })
+
+  test('an explicit abort cancels the batch before files are uploaded', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const putToDrive = vi.fn()
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new DOMException('The upload was cancelled.', 'AbortError')
+      return jsonResponse({ error: 'should not run' }, 500)
+    })
+
+    const result = await runSingleFormatUpload(
+      {
+        accountId: ACCOUNT_ID,
+        destination: COLLECTION_FOLDER_ID,
+        collectionName: '',
+        collectionDescription: '',
+        tags: '',
+        suggestedUse: '',
+        useMode: 'shared',
+        fileUses: [],
+        standardNames: false,
+        picked: [makeFile('a.jpg'), makeFile('b.jpg')],
+        maps: [],
+        coverIndex: 0,
+        signal: controller.signal,
+      },
+      {
+        fetchImpl: fetchMock as typeof fetch,
+        putToDrive,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: vi.fn(),
+      },
+    )
+
+    expect(putToDrive).not.toHaveBeenCalled()
+    expect(result.ok).toBe(false)
+  })
+
+  test('records a failed ready-mode variant for completion retry', async () => {
+    const putToDrive = vi.fn().mockResolvedValueOnce(FILE_ID_1).mockResolvedValueOnce(FILE_ID_2)
+    const finishMock = vi.fn().mockResolvedValue({ ok: true })
+    let variantCompletes = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const payload = init?.body ? JSON.parse(String(init.body)) : {}
+      if (url === '/api/admin/uploads' && payload.prepare) {
+        return jsonResponse({ batchToken: 'batch-token', destinationId: COLLECTION_FOLDER_ID })
+      }
+      if (url === '/api/admin/uploads') {
+        return jsonResponse({
+          ticket: String(payload.fileName).includes('__flowsize__') ? 'variant.sig' : 'main.sig',
+          uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+          mimeType: 'image/jpeg',
+        })
+      }
+      if (url === '/api/admin/uploads/complete') {
+        if (payload.fileId === FILE_ID_2) {
+          variantCompletes += 1
+          if (variantCompletes <= 2) return jsonResponse({ error: 'Temporary error' }, 400)
+        }
+        return jsonResponse({ ok: true, fileId: payload.fileId })
+      }
+      return jsonResponse({ error: 'Not found' }, 404)
+    })
+
+    const result = await runSeveralFormatUpload(
+      {
+        accountId: ACCOUNT_ID,
+        destination: COLLECTION_FOLDER_ID,
+        collectionName: '',
+        collectionDescription: '',
+        tags: '',
+        suggestedUse: '',
+        standardNames: false,
+        severalMode: 'ready',
+        prepared: [
+          {
+            photo: {
+              key: 'p1',
+              file: makeFile('main.jpg'),
+              url: 'blob:1',
+              readyFiles: { story: makeFile('story.jpg') },
+              makeFormats: [],
+              cropFrames: {},
+              customs: [],
+            },
+            customs: [],
+          },
+        ],
+        coverIndex: 0,
+      },
+      {
+        fetchImpl: fetchMock as typeof fetch,
+        putToDrive,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: finishMock,
+      },
+    )
+
+    expect(putToDrive).toHaveBeenCalledTimes(2)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.uploadedIds).toEqual(expect.arrayContaining([FILE_ID_1, FILE_ID_2]))
+      expect(result.pendingFinalization?.pendingCompletions).toEqual([
+        { fileId: FILE_ID_2, ticket: 'variant.sig', name: 'main__flowsize__story.jpg' },
+      ])
+      const retried = await finalizeUploadBatch(result.pendingFinalization!, {
+        fetchImpl: fetchMock as typeof fetch,
+        setCollectionCover: vi.fn(),
+        saveCollectionMaps: vi.fn(),
+        finishUploadBatch: finishMock,
+      })
+      expect(retried.ok).toBe(true)
+      expect(retried.pending.pendingCompletions).toEqual([])
+      expect(putToDrive).toHaveBeenCalledTimes(2)
     }
   })
 
@@ -784,6 +962,40 @@ describe('runtime payload validation on upload routes', () => {
     )
     expect(variantRes.status).toBe(400)
     expect(saveAssetFrames).not.toHaveBeenCalled()
+    expect(saveAssetCopy).not.toHaveBeenCalled()
+    expect(attachAssetVariant).not.toHaveBeenCalled()
+  })
+
+  test('rejects completion when Drive does not return a file size', async () => {
+    vi.mocked(readUploadedMedia).mockResolvedValueOnce({
+      id: FILE_ID_1,
+      name: 'hero.jpg',
+      parentId: COLLECTION_FOLDER_ID,
+      mimeType: 'image/jpeg',
+      bytes: 0,
+    } as never)
+
+    const ticket = sealUploadTicket({
+      uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+      mimeType: 'image/jpeg',
+      size: 1024,
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+      tags: [],
+      suggestedUse: '',
+      formats: [],
+      fileName: 'hero.jpg',
+      variantParentId: '',
+      variantFormat: null,
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+    })
+
+    await expect(completeAdminUpload(ADMIN_UID, ticket, FILE_ID_1)).rejects.toThrow('The file could not be saved to Drive.')
+    expect(saveAssetCopy).not.toHaveBeenCalled()
   })
 
   test('runSeveralFormatUpload sends formats/crops/customs in /complete and preserves them on retry', async () => {
@@ -981,5 +1193,107 @@ describe('idempotent finalization', () => {
       folderName: 'Acme',
       hasFolder: true,
     })
+  })
+})
+
+describe('upload ticket lifetime and destination', () => {
+  function ticketInput(batchToken: string) {
+    return {
+      accountId: ACCOUNT_ID,
+      destinationId: '',
+      collectionName: '',
+      collectionDescription: '',
+      fileName: 'hero.jpg',
+      mimeType: 'image/jpeg',
+      size: 1024,
+      tags: '',
+      suggestedUse: '',
+      formats: [],
+      variantParentId: '',
+      variantFormat: null,
+      variantCustomId: '',
+      variantCustomLabel: '',
+      variantCustomWidth: 0,
+      variantCustomHeight: 0,
+      batchToken,
+      origin: 'http://localhost:3000',
+    }
+  }
+
+  test('keeps upload and batch tickets valid for three hours', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-01T00:00:00.000Z'))
+    try {
+      const uploadTicket = sealUploadTicket({
+        uploadUrl: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&id=1',
+        mimeType: 'image/jpeg',
+        size: 1024,
+        adminUid: ADMIN_UID,
+        accountId: ACCOUNT_ID,
+        destinationId: COLLECTION_FOLDER_ID,
+        tags: [],
+        suggestedUse: '',
+        formats: [],
+        fileName: 'hero.jpg',
+        variantParentId: '',
+        variantFormat: null,
+        variantCustomId: '',
+        variantCustomLabel: '',
+        variantCustomWidth: 0,
+        variantCustomHeight: 0,
+      })
+      const batchTicket = sealBatchTicket({
+        adminUid: ADMIN_UID,
+        accountId: ACCOUNT_ID,
+        clientFolderId: CLIENT_FOLDER_ID,
+        destinationId: COLLECTION_FOLDER_ID,
+      })
+
+      vi.setSystemTime(new Date('2026-06-01T00:21:00.000Z'))
+      expect(openUploadTicket(uploadTicket, ADMIN_UID)).not.toBeNull()
+      expect(openBatchTicket(batchTicket, ADMIN_UID)).not.toBeNull()
+
+      vi.setSystemTime(new Date('2026-06-01T02:59:59.999Z'))
+      expect(openUploadTicket(uploadTicket, ADMIN_UID)).not.toBeNull()
+      expect(openBatchTicket(batchTicket, ADMIN_UID)).not.toBeNull()
+
+      vi.setSystemTime(new Date('2026-06-01T03:00:00.000Z'))
+      expect(openUploadTicket(uploadTicket, ADMIN_UID)).toBeNull()
+      expect(openBatchTicket(batchTicket, ADMIN_UID)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('rejects a filled batch ticket that cannot be opened instead of using the client root', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-01T00:00:00.000Z'))
+    const batchTicket = sealBatchTicket({
+      adminUid: ADMIN_UID,
+      accountId: ACCOUNT_ID,
+      clientFolderId: CLIENT_FOLDER_ID,
+      destinationId: COLLECTION_FOLDER_ID,
+    })
+    vi.setSystemTime(new Date('2026-06-01T03:00:00.000Z'))
+    try {
+      await expect(openAdminUpload(ADMIN_UID, ticketInput(batchTicket))).rejects.toThrow(
+        'The upload session expired. Start the upload again.',
+      )
+      await expect(openAdminUpload(ADMIN_UID, ticketInput('not-a-valid.ticket'))).rejects.toThrow(
+        'The upload session expired. Start the upload again.',
+      )
+      expect(beginOwnedUpload).not.toHaveBeenCalled()
+      expect(readFolderName).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('still resolves a destination when the batch ticket is empty', async () => {
+    const session = await openAdminUpload(ADMIN_UID, ticketInput(''))
+    expect(session.destinationId).toBe(CLIENT_FOLDER_ID)
+    expect(beginOwnedUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ parentId: CLIENT_FOLDER_ID, name: 'hero.jpg' }),
+    )
   })
 })

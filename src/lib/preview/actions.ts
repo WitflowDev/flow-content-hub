@@ -27,6 +27,8 @@ export async function startPreview(userId: string): Promise<{ ok: false; message
 }
 
 export async function stopPreview(): Promise<void> {
+  const admin = await requireAdmin()
+  if (!admin) redirect('/login')
   const jar = await cookies()
   jar.delete(PREVIEW_COOKIE)
   redirect('/admin')

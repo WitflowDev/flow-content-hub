@@ -113,22 +113,12 @@ export async function openAdminUpload(
   if (linked && !mimeType.startsWith('image/')) throw new Error('Each extra format needs to be a photo.')
   if (!isAccountId(input.accountId)) throw new Error('Choose a client account.')
   const origin = uploadOrigin(input.origin)
-  const batch = openBatchTicket(input.batchToken, adminUid)
-  const located = batch && batch.accountId === input.accountId
-    ? { clientFolderId: batch.clientFolderId, destinationId: batch.destinationId }
-    : await resolveClientDestination(input)
+  const located = await resolveUploadDestination(adminUid, input)
   if (input.variantParentId) {
     const ownsParent = await fileBelongsToFolder(located.clientFolderId, input.variantParentId)
     if (!ownsParent) throw new Error('The default photo could not be found in this client folder.')
   }
-  const batchToken = batch && batch.accountId === input.accountId
-    ? input.batchToken
-    : sealBatchTicket({
-        adminUid,
-        accountId: input.accountId,
-        clientFolderId: located.clientFolderId,
-        destinationId: located.destinationId,
-      })
+  const batchToken = located.batchToken
   const uploadUrl = await beginOwnedUpload({
     parentId: located.destinationId,
     name: fileName,
@@ -174,9 +164,12 @@ export async function completeAdminUpload(
   if (!media || media.parentId !== ticket.destinationId || !sameKind(ticket.mimeType, media.mimeType)) {
     throw new Error('The file could not be saved to Drive.')
   }
-  if (media.bytes > 0 && media.bytes !== ticket.size) throw new Error('The file could not be saved to Drive.')
+  if (media.bytes <= 0 || media.bytes !== ticket.size) throw new Error('The file could not be saved to Drive.')
   const variantUpload = Boolean(ticket.variantParentId)
   const customUpload = Boolean(ticket.variantCustomId && ticket.variantCustomLabel)
+  if (frames && !media.mimeType.startsWith('image/')) {
+    throw new Error('The photo formats could not be saved.')
+  }
   if (variantUpload && frames) {
     throw new Error('The photo formats could not be saved.')
   }
@@ -218,6 +211,41 @@ export async function completeAdminUpload(
     throw new Error('The extra format could not be linked to the photo.')
   }
   return fileId
+}
+
+async function resolveUploadDestination(
+  adminUid: string,
+  input: {
+    accountId: string
+    destinationId: string
+    collectionName: string
+    collectionDescription: string
+    batchToken: string
+  },
+): Promise<{ clientFolderId: string; destinationId: string; batchToken: string }> {
+  const providedBatch = input.batchToken.trim()
+  if (providedBatch) {
+    const batch = openBatchTicket(providedBatch, adminUid)
+    if (!batch || batch.accountId !== input.accountId) {
+      throw new Error('The upload session expired. Start the upload again.')
+    }
+    return {
+      clientFolderId: batch.clientFolderId,
+      destinationId: batch.destinationId,
+      batchToken: providedBatch,
+    }
+  }
+  const located = await resolveClientDestination(input)
+  return {
+    clientFolderId: located.clientFolderId,
+    destinationId: located.destinationId,
+    batchToken: sealBatchTicket({
+      adminUid,
+      accountId: input.accountId,
+      clientFolderId: located.clientFolderId,
+      destinationId: located.destinationId,
+    }),
+  }
 }
 
 async function resolveClientDestination(

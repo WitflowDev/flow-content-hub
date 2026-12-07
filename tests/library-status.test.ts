@@ -76,3 +76,22 @@ test('GET /api/library/status respects authorized adminPreview and passes retry=
   expect(driveFolderForUser).toHaveBeenCalledWith('client2', 'c2@example.com', 'folder-client2')
   expect(readLibraryStatus).toHaveBeenCalledWith('folder-client2', { retry: true, uid: 'client2' })
 })
+
+test('GET /api/library/status ignores retry=1 on a cross-site request', async () => {
+  vi.mocked(getFastSessionUser).mockResolvedValue({ uid: 'user1', email: 'u1@example.com' } as never)
+  vi.mocked(ensureUserProfile).mockResolvedValue({
+    id: 'user1',
+    email: 'u1@example.com',
+    driveFolderId: 'folder-user1',
+  } as never)
+  vi.mocked(driveFolderForUser).mockResolvedValue({ id: 'folder-user1', name: 'User One' })
+  vi.mocked(readLibraryStatus).mockResolvedValue({ status: 'preparing', version: 0, error: '' })
+
+  const response = await GET(
+    new Request('http://localhost/api/library/status?retry=1', {
+      headers: { 'sec-fetch-site': 'cross-site' },
+    }),
+  )
+  expect(response.status).toBe(200)
+  expect(readLibraryStatus).toHaveBeenCalledWith('folder-user1', { retry: false, uid: 'user1' })
+})

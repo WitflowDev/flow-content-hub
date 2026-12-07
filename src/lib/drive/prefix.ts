@@ -173,14 +173,40 @@ function entry(fileId: string, version: string, end: number): Promise<StoredPref
 
 async function downloadPrefix(folderId: string, fileId: string, end: number): Promise<StoredPrefix> {
   const file = await openClientVideo(folderId, fileId, `bytes=0-${end}`)
-  const bytes = Buffer.from(await new Response(file.body).arrayBuffer())
-  if (bytes.byteLength === 0 || bytes.byteLength > VIDEO_PREFIX_CAP) throw new Error('prefix')
+  const bytes = await readCappedBytes(file.body, VIDEO_PREFIX_CAP)
   return {
     mimeType: file.mimeType,
     name: file.name,
     total: totalBytes(file.contentRange, bytes.byteLength),
     base64: bytes.toString('base64'),
   }
+}
+
+async function readCappedBytes(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Buffer> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      if (total + value.byteLength > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error('prefix')
+      }
+      chunks.push(value)
+      total += value.byteLength
+    }
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      // The reader is already released when the stream was cancelled.
+    }
+  }
+  if (total === 0) throw new Error('prefix')
+  return Buffer.concat(chunks, total)
 }
 
 function decode(stored: StoredPrefix): DecodedPrefix {

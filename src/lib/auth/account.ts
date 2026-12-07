@@ -7,7 +7,7 @@ import { readPreviewTarget } from '@/lib/preview'
 export async function saveAccountName(name: string): Promise<boolean> {
   const user = await getSessionUser()
   const nextName = name.trim()
-  if (!user || !nextName || (await readPreviewTarget())) return false
+  if (!user || !nextName || nextName.length > 120 || (await readPreviewTarget())) return false
   try {
     await adminDb().collection('users').doc(user.uid).update({ name: nextName })
     return true

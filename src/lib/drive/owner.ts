@@ -25,6 +25,8 @@ type DriveRequest = {
   body?: string
 }
 
+const OWNER_MAX_ATTEMPTS = 4
+
 let cachedClient: OAuth2Client | undefined
 let cachedContentHub: Promise<string> | undefined
 let cachedClients: Promise<string> | undefined
@@ -132,24 +134,26 @@ export async function beginOwnedUpload(input: {
   size: number
   origin: string
 }): Promise<string> {
-  const token = await accessToken()
-  const response = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Type': input.mimeType,
-        'X-Upload-Content-Length': String(input.size),
-        Origin: input.origin,
+  const response = await fetchWithDriveRetry(async () => {
+    const token = await accessToken()
+    return fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': input.mimeType,
+          'X-Upload-Content-Length': String(input.size),
+          Origin: input.origin,
+        },
+        body: JSON.stringify({
+          name: input.name,
+          parents: [input.parentId],
+        }),
       },
-      body: JSON.stringify({
-        name: input.name,
-        parents: [input.parentId],
-      }),
-    },
-  )
+    )
+  })
   if (!response.ok) throw new Error(await driveError(response))
   const location = response.headers.get('location') ?? ''
   if (!location.startsWith('https://www.googleapis.com/upload/drive/')) {
@@ -285,13 +289,55 @@ async function ownerJson<T>(path: string, request?: DriveRequest): Promise<T> {
 }
 
 async function ownerFetch(path: string, request?: DriveRequest): Promise<Response> {
-  const token = await accessToken()
-  const headers = new Headers({ Authorization: `Bearer ${token}` })
-  if (request?.body) headers.set('Content-Type', 'application/json')
-  return fetch(`https://www.googleapis.com/drive/v3/${path}`, {
-    method: request?.method ?? 'GET',
-    headers,
-    body: request?.body,
+  return fetchWithDriveRetry(async () => {
+    const token = await accessToken()
+    const headers = new Headers({ Authorization: `Bearer ${token}` })
+    if (request?.body) headers.set('Content-Type', 'application/json')
+    return fetch(`https://www.googleapis.com/drive/v3/${path}`, {
+      method: request?.method ?? 'GET',
+      headers,
+      body: request?.body,
+    })
+  })
+}
+
+async function fetchWithDriveRetry(run: () => Promise<Response>): Promise<Response> {
+  for (let attempt = 1; attempt <= OWNER_MAX_ATTEMPTS; attempt += 1) {
+    const response = await run()
+    if (response.ok || attempt >= OWNER_MAX_ATTEMPTS || !(await isTransientDriveFailure(response))) {
+      return response
+    }
+    await response.body?.cancel().catch(() => undefined)
+    await delay(ownerRetryDelayMs(attempt))
+  }
+  throw new Error('Google Drive request failed.')
+}
+
+async function isTransientDriveFailure(response: Response): Promise<boolean> {
+  if (response.status === 429 || (response.status >= 500 && response.status <= 599)) return true
+  if (response.status !== 403) return false
+  try {
+    const body = (await response.clone().json()) as {
+      error?: { message?: string; errors?: Array<{ reason?: string }> }
+    }
+    const reason =
+      body.error?.errors?.some((item) => item.reason === 'userRateLimitExceeded' || item.reason === 'rateLimitExceeded') ?? false
+    const message = body.error?.message ?? ''
+    return reason || /userRateLimitExceeded|rateLimitExceeded/i.test(message)
+  } catch {
+    return false
+  }
+}
+
+function ownerRetryDelayMs(attempt: number): number {
+  const base = Math.min(2000, 200 * 2 ** (attempt - 1))
+  const jitter = Math.floor(Math.random() * 100)
+  return base + jitter
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
   })
 }
 
@@ -301,6 +347,8 @@ async function accessToken(): Promise<string> {
     if (!access.token) throw new Error('Google Drive owner access is not configured.')
     return access.token
   } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    if (/invalid_grant/i.test(message)) cachedClient = undefined
     throw publicError(error, 'Google Drive owner access is not configured.')
   }
 }

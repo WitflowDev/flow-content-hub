@@ -686,10 +686,16 @@ async function driveFetch(path: string, request?: DriveRequest): Promise<Respons
 }
 
 async function accessToken(): Promise<string> {
-  const client = driveClient()
-  const access = await client.getAccessToken()
-  if (!access.token) throw new Error('Google Drive credentials are not configured.')
-  return access.token
+  try {
+    const client = driveClient()
+    const access = await client.getAccessToken()
+    if (!access.token) throw new Error('Google Drive credentials are not configured.')
+    return access.token
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    if (/invalid_grant/i.test(message)) jwtClient = undefined
+    throw error
+  }
 }
 
 function driveClient(): JWT {

@@ -509,7 +509,6 @@ export async function runSingleFormatUpload(
             failedItems.push({ name: targetName, reason: message })
           }
           if (!firstError) firstError = message
-          controller.abort()
           throw error
         }
       }),
@@ -710,7 +709,6 @@ export async function runSeveralFormatUpload(
             failedItems.push({ name: defaultName, reason: message })
           }
           if (!firstError) firstError = message
-          controller.abort()
           return
         }
 
@@ -744,6 +742,9 @@ export async function runSeveralFormatUpload(
                           loadedByKey.set(extraKey, Math.min(extra.size, loadedBytes))
                           updateProgress()
                         },
+                        onDriveUploaded: (entry) => {
+                          recordUploaded(uploadedIds, savedNames, entry.fileId, entry.name)
+                        },
                       },
                       deps,
                     ),
@@ -754,9 +755,16 @@ export async function runSeveralFormatUpload(
                 } catch (error) {
                   const message =
                     error instanceof Error && error.message ? error.message : 'The extra format could not be saved to Drive.'
-                  failedItems.push({ name: extraName, reason: message })
+                  if (error instanceof CompletionUploadError) {
+                    recordPendingCompletion(pendingCompletions, {
+                      fileId: error.fileId,
+                      ticket: error.ticket,
+                      name: error.fileName,
+                    })
+                  } else {
+                    failedItems.push({ name: extraName, reason: message })
+                  }
                   if (!firstError) firstError = message
-                  controller.abort()
                 }
               }),
             )

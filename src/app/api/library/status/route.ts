@@ -23,7 +23,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ status: 'ready', version: 0, error: '' }, { headers: NO_STORE_HEADERS })
   }
 
-  const retry = new URL(request.url).searchParams.get('retry') === '1'
+  const retry =
+    new URL(request.url).searchParams.get('retry') === '1' && request.headers.get('sec-fetch-site') !== 'cross-site'
   const status = await readLibraryStatus(folder.id, { retry, uid: viewed.id })
   return NextResponse.json(status, { headers: NO_STORE_HEADERS })
 }

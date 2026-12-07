@@ -3,8 +3,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { exportFormat, isCustomFormatId, parseExportIds, pixelSize, type ExportId } from '@/data/exports'
 import { isDriveFileId } from '@/lib/drive/ids'
 
-const TICKET_TTL_MS = 20 * 60 * 1000
-const BATCH_TTL_MS = 2 * 60 * 60 * 1000
+const TICKET_TTL_MS = 3 * 60 * 60 * 1000
+const BATCH_TTL_MS = TICKET_TTL_MS
 
 type UploadTicket = {
   uploadUrl: string

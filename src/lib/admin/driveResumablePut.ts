@@ -104,13 +104,29 @@ async function putSingleAttempt(
   let retries = 0
   while (true) {
     if (signal?.aborted) throw new Error('The upload was cancelled.')
+    let body: Blob = file
+    let contentRange: string | undefined
+    let progressBase = 0
     try {
+      if (retries > 0) {
+        const probe = await queryResumableOffset(uploadUrl, file.size, signal)
+        if (probe.done) {
+          onProgress?.(file.size)
+          return probe.fileId
+        }
+        if (probe.offset > 0 && probe.offset < file.size) {
+          body = file.slice(probe.offset)
+          contentRange = `bytes ${probe.offset}-${file.size - 1}/${file.size}`
+          progressBase = probe.offset
+        }
+      }
       const result = await sendPut({
         uploadUrl,
-        body: file,
+        body,
         mimeType,
+        contentRange,
         signal,
-        onChunkProgress: onProgress,
+        onChunkProgress: (loaded) => onProgress?.(progressBase + loaded),
       })
       if (result.status === 200 || result.status === 201) {
         onProgress?.(file.size)
@@ -228,12 +244,12 @@ function waitWithSignal(ms: number, signal: AbortSignal | undefined): Promise<vo
       reject(new Error('The upload was cancelled.'))
       return
     }
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       signal?.removeEventListener('abort', onAbort)
       resolve()
     }, ms)
     const onAbort = () => {
-      window.clearTimeout(timer)
+      globalThis.clearTimeout(timer)
       reject(new Error('The upload was cancelled.'))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
