@@ -15,6 +15,7 @@ import {
   listConfirmedContentDays,
   listRequestedContentDays,
   markContentDayConfirmed,
+  ContentDayDateReservedError,
   saveContentDayRequest,
 } from '@/lib/content-day-requests'
 import { adminDb } from '@/lib/firebase/admin'
@@ -555,6 +556,55 @@ test('saveContentDayRequest reuses an open request without a compound status que
   expect(store.get('contentDayRequests/kept')?.status).toBe('confirmed')
   expect(queries.some((filters) => filters.some((filter) => filter.field === 'status'))).toBe(false)
   expect(queries.some((filters) => filters.some((filter) => filter.field === 'accountId' && filter.op === '=='))).toBe(true)
+})
+
+test('saveContentDayRequest refuses a date whose reservation is held inside the transaction', async () => {
+  const open = {
+    accountId: 'acc1',
+    name: 'Alice',
+    email: 'alice@example.com',
+    company: 'Alpha Co',
+    plan: 'monthly',
+    date: '2027-09-01',
+    status: 'requested',
+  }
+  const input = {
+    accountId: 'acc1',
+    name: 'Alice',
+    email: 'alice@example.com',
+    company: 'Alpha Co',
+    plan: 'quarterly' as const,
+    date: '2027-09-04',
+  }
+  const held = ['confirmed', 'cancelling'] as const
+  for (const status of held) {
+    const { db, store } = createInMemoryFirestore({
+      'contentDayRequests/open1': { ...open },
+      'contentDayReservations/2027-09-04': { status, requestId: 'other', date: '2027-09-04' },
+    })
+    vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+    await expect(saveContentDayRequest(input)).rejects.toBeInstanceOf(ContentDayDateReservedError)
+    expect(store.get('contentDayRequests/open1')?.date).toBe('2027-09-01')
+    expect(store.get('contentDayReservations/2027-09-04')?.status).toBe(status)
+  }
+
+  const now = Date.now()
+  const live = createInMemoryFirestore({
+    'contentDayRequests/open1': { ...open },
+    'contentDayReservations/2027-09-04': { status: 'confirming', claimedAt: now, requestId: 'other' },
+  })
+  vi.mocked(adminDb).mockReturnValue(live.db as unknown as ReturnType<typeof adminDb>)
+  await expect(saveContentDayRequest(input)).rejects.toBeInstanceOf(ContentDayDateReservedError)
+  expect(live.store.get('contentDayRequests/open1')?.date).toBe('2027-09-01')
+
+  const expired = createInMemoryFirestore({
+    'contentDayRequests/open1': { ...open },
+    'contentDayReservations/2027-09-04': { status: 'confirming', claimedAt: now - 120_000, requestId: 'other' },
+  })
+  vi.mocked(adminDb).mockReturnValue(expired.db as unknown as ReturnType<typeof adminDb>)
+  const saved = await saveContentDayRequest(input)
+  expect(saved.id).toBe('open1')
+  expect(expired.store.get('contentDayRequests/open1')?.date).toBe('2027-09-04')
 })
 
 test('rejectContentDay recovers an expired confirming request and leaves a live claim alone', async () => {

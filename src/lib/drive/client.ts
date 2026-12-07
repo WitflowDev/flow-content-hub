@@ -4,6 +4,7 @@ import { JWT } from 'google-auth-library'
 import { recordMetric, reportError } from '@/lib/observe'
 import { BRAND_FOLDER_NAME } from './brand'
 import { isDriveFileId } from './ids'
+import { thumbnailFetchPlan } from './thumbnail-url'
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive'
 const GRID_THUMBNAIL_SIZE = 640
@@ -415,9 +416,15 @@ async function loadThumbnail(
 }
 
 async function fetchThumbnail(url: string): Promise<{ mimeType: string; body: ReadableStream<Uint8Array> } | null> {
+  const plan = thumbnailFetchPlan(url)
+  if (!plan) return null
   try {
-    const token = await accessToken()
-    const thumbnail = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    const headers = new Headers()
+    if (plan.authorize) {
+      const token = await accessToken()
+      headers.set('Authorization', `Bearer ${token}`)
+    }
+    const thumbnail = await fetch(plan.href, { headers })
     if (!thumbnail.ok || !thumbnail.body) return null
     const mimeType = thumbnail.headers.get('content-type') || 'image/jpeg'
     if (!mimeType.startsWith('image/')) return null

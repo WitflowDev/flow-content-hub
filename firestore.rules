@@ -63,5 +63,37 @@ service cloud.firestore {
     match /assets/{assetId} {
       allow read: if isAdmin();
     }
+
+    match /requests/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /contentDayRequests/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /contentDayReservations/{date} {
+      allow read, write: if false;
+    }
+
+    match /shares/{token} {
+      allow read, write: if false;
+    }
+
+    match /libraryIndex/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /jobs/{jobId} {
+      allow read, write: if false;
+    }
+
+    match /download_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /system/{docId} {
+      allow read, write: if false;
+    }
   }
 }

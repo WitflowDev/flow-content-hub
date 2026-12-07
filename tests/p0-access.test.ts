@@ -73,6 +73,21 @@ beforeEach(() => {
   vi.mocked(readStoredThumb).mockResolvedValue(null)
 })
 
+test('rejects a ZIP of more than 150 ids before mapping or preparing files', async () => {
+  const response = await downloadZipPost(
+    new Request('http://localhost/api/drive/download-zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileIds: Array.from({ length: 151 }, () => ({ id: 'not-a-string' })), name: 'Coleção' }),
+    }),
+  )
+
+  expect(response.status).toBe(400)
+  expect(await response.text()).toBe('Select up to 150 files at a time.')
+  expect(prepareClientZipEntries).not.toHaveBeenCalled()
+  expect(readLibraryIndex).not.toHaveBeenCalled()
+})
+
 test('blocks individual download, ZIP and press-kit when library index is missing (fail-closed)', async () => {
   vi.mocked(readLibraryIndex).mockResolvedValue(null)
 

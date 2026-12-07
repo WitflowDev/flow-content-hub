@@ -1,8 +1,14 @@
 import { NextResponse } from 'next/server'
 import { busyContentDayKeys, contentDayCalendarConfigured } from '@/lib/calendar/content-day'
 import { canRequestContentDay, firstContentDay, isContentDayPlan, parseDateKey } from '@/lib/content-day'
-import { isContentDayDateReserved, listAccountContentDays, saveContentDayRequest } from '@/lib/content-day-requests'
+import {
+  ContentDayDateReservedError,
+  isContentDayDateReserved,
+  listAccountContentDays,
+  saveContentDayRequest,
+} from '@/lib/content-day-requests'
 import { getSessionUser } from '@/lib/firebase/session'
+import { isSameOrigin } from '@/lib/http/same-origin'
 import { reportError } from '@/lib/observe'
 
 export const runtime = 'nodejs'
@@ -16,6 +22,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!isSameOrigin(request)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+
   const user = await getSessionUser()
   if (!user) return NextResponse.json({ error: 'Sign in before requesting a Content Day.' }, { status: 401 })
 
@@ -48,6 +56,9 @@ export async function POST(request: Request) {
     const saved = await saveContentDayRequest({ accountId: user.uid, ...parsed })
     return NextResponse.json({ ok: true, request: saved })
   } catch (error) {
+    if (error instanceof ContentDayDateReservedError) {
+      return NextResponse.json({ error: 'That day is no longer available.' }, { status: 409 })
+    }
     reportError('content-day.save', error)
     return NextResponse.json({ error: 'The request could not be saved.' }, { status: 500 })
   }

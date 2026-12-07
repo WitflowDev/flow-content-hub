@@ -16,6 +16,13 @@ const DOC_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 const CONFIRM_LEASE_MS = 60_000
 const LIST_LIMIT = 200
 
+export class ContentDayDateReservedError extends Error {
+  constructor() {
+    super('That day is no longer available.')
+    this.name = 'ContentDayDateReservedError'
+  }
+}
+
 export type ClaimContentDayResult =
   | { status: 'claimed'; request: ContentDayRequest; claimToken: string; recovered: boolean }
   | { status: 'already-confirmed'; request: ContentDayRequest; eventId: string }
@@ -32,6 +39,13 @@ export async function saveContentDayRequest(input: {
 }): Promise<ContentDayRequest> {
   const db = adminDb()
   return db.runTransaction(async (tx) => {
+    const resSnap = await tx.get(db.collection(RESERVATIONS).doc(input.date))
+    if (
+      resSnap.exists &&
+      reservationBlocksRequest(text(resSnap.get('status')), numberField(resSnap.get('claimedAt')), Date.now())
+    ) {
+      throw new ContentDayDateReservedError()
+    }
     const query = db.collection(COLLECTION).where('accountId', '==', input.accountId).limit(LIST_LIMIT)
     const existing = await tx.get(query)
     const open = existing.docs.find((doc) => text(doc.get('status')) === 'requested')
@@ -205,12 +219,12 @@ export async function isContentDayDateReserved(date: string, now = Date.now()): 
   if (!parseDateKey(date)) return false
   const snap = await adminDb().collection(RESERVATIONS).doc(date).get()
   if (!snap.exists) return false
-  const status = text(snap.get('status'))
+  return reservationBlocksRequest(text(snap.get('status')), numberField(snap.get('claimedAt')), now)
+}
+
+function reservationBlocksRequest(status: string, claimedAt: number, now: number): boolean {
   if (status === 'confirmed' || status === 'cancelling') return true
-  if (status === 'confirming') {
-    const claimedAt = numberField(snap.get('claimedAt'))
-    return now - claimedAt < CONFIRM_LEASE_MS
-  }
+  if (status === 'confirming') return now - claimedAt < CONFIRM_LEASE_MS
   return false
 }
 
