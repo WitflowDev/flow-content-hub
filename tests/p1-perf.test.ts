@@ -115,6 +115,27 @@ test('thumbnail route returns lightweight placeholder when Drive thumbnail is mi
   expect(hiddenRes.headers.get('Cache-Control')).toBe('private, no-store')
 })
 
+test('successful thumbnail responses are privately cacheable and 304 keeps the same ETag', async () => {
+  vi.mocked(readStoredThumb).mockResolvedValue({
+    mimeType: 'image/jpeg',
+    base64: Buffer.from('thumb').toString('base64'),
+  })
+
+  const url = `http://localhost/api/drive/files/${FILE_ID}/thumbnail`
+  const fresh = await thumbGet(new Request(url), { params: Promise.resolve({ fileId: FILE_ID }) })
+  expect(fresh.status).toBe(200)
+  expect(fresh.headers.get('Cache-Control')).toBe('private, max-age=300, stale-while-revalidate=60')
+  expect(fresh.headers.get('ETag')).toBe(`W/"thumb-${FILE_ID}-1"`)
+
+  const revalidated = await thumbGet(
+    new Request(url, { headers: { 'if-none-match': `W/"thumb-${FILE_ID}-1"` } }),
+    { params: Promise.resolve({ fileId: FILE_ID }) },
+  )
+  expect(revalidated.status).toBe(304)
+  expect(revalidated.headers.get('ETag')).toBe(`W/"thumb-${FILE_ID}-1"`)
+  expect(revalidated.headers.get('Cache-Control')).toBe('private, max-age=300, stale-while-revalidate=60')
+})
+
 test('actual thumbnailForKnownFile never falls back to ?alt=media when thumbnailLink is absent', async () => {
   const actualClient = await vi.importActual<typeof DriveClient>('@/lib/drive/client')
   vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_JSON', JSON.stringify({ client_email: 'sa@example.com', private_key: 'mock' }))

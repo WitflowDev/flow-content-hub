@@ -41,7 +41,7 @@ test('a request without a session is refused and a forged user header is ignored
   expect(apiBlocked.status).toBe(401)
 })
 
-test('proxy checks session revocation and rejects revoked session cookies', async () => {
+test('proxy verifies the session cookie locally and rejects cookies that fail that check', async () => {
   const verifySessionCookie = vi.fn().mockRejectedValue(new Error('auth/session-cookie-revoked'))
   vi.mocked(adminAuth).mockReturnValue({ verifySessionCookie } as unknown as ReturnType<typeof adminAuth>)
 
@@ -50,7 +50,7 @@ test('proxy checks session revocation and rejects revoked session cookies', asyn
       headers: { cookie: `${SESSION_COOKIE}=revoked-cookie` },
     }),
   )
-  expect(verifySessionCookie).toHaveBeenCalledWith('revoked-cookie', true)
+  expect(verifySessionCookie).toHaveBeenCalledWith('revoked-cookie', false)
   expect(revokedPage.status).toBe(307)
   expect(revokedPage.headers.get('location')).toBe('http://localhost/login')
 

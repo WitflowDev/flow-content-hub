@@ -7,7 +7,7 @@ import { adminDb } from '@/lib/firebase/admin'
 // and each WriteBatch safely under the 10 MiB batch payload limit.
 const PART_MAX_UTF8_BYTES = 550_000
 const WRITE_BATCH_DOCS = 8
-const MEMORY_CACHE_TTL_MS = 20_000
+const MEMORY_CACHE_TTL_MS = 120_000
 const MAX_MEMORY_INDEXES = 200
 const THUMB_MEMORY_TTL_MS = 5 * 60_000
 const THUMB_MEMORY_MAX_BYTES = 32 * 1024 * 1024

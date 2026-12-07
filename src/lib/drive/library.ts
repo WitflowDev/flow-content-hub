@@ -4,7 +4,7 @@ import { formatVariantId } from '@/data/exports'
 import type { Collection, MediaItem, Orientation } from '@/data/types'
 import { FAVORITES_SLUG } from '@/lib/favorites'
 import { ensureUserProfile } from '@/lib/firebase/profile'
-import { getFastSessionUser } from '@/lib/firebase/session'
+import { getSessionUser } from '@/lib/firebase/session'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob, readJob } from '@/lib/jobs/queue'
 import type { JobPace } from '@/lib/jobs/pace'
@@ -12,12 +12,11 @@ import { readLibraryIndex, readLibraryIndexMeta, writeLibraryIndex, type Library
 import { recordMetric } from '@/lib/observe'
 import { embargoActive } from '@/lib/press'
 import { readPreviewTarget } from '@/lib/preview'
-import { listClientFolder, type DriveCollectionFolder, type DrivePlacedFile } from './client'
+import { listClientFolder, readFolderName, type DriveCollectionFolder, type DrivePlacedFile } from './client'
 import { readCollectionRecords, type CollectionRecord } from './publish'
-import { driveFolderForUser } from './resolve'
 import { readAssetCopy, type AssetCopy } from './tags'
 
-const INDEX_FRESH_MS = 90_000
+const INDEX_FRESH_MS = 300_000
 
 type LibraryView = {
   items: MediaItem[]
@@ -55,7 +54,7 @@ export type ListedThumb =
   | { status: 'visible'; listed: true; link: string | null; version: string; adminPreview: boolean }
 
 export async function loadViewedAccount(): Promise<ViewedAccount | null> {
-  const user = await getFastSessionUser()
+  const user = await getSessionUser()
   if (!user) return null
   const [profile, previewTarget] = await Promise.all([ensureUserProfile(user), readPreviewTarget()])
   const viewed = previewTarget ?? profile
@@ -94,28 +93,29 @@ export async function readLibraryStatus(
 
 export async function loadDriveLibrary(
   userId: string,
-  email: string | null | undefined,
+  _email: string | null | undefined,
   driveFolderId: string | null,
   includeDrafts = false,
 ): Promise<LibraryView> {
-  const folder = await driveFolderForUser(userId, email, driveFolderId)
-  if (!folder) return { items: [], collections: [], folderName: null, hasFolder: false, preparing: false, version: 0 }
-  const indexed = await readLibraryIndex(folder.id)
+  const empty: LibraryView = { items: [], collections: [], folderName: null, hasFolder: false, preparing: false, version: 0 }
+  if (!driveFolderId) return empty
+  const [folderName, indexed] = await Promise.all([
+    readFolderName(driveFolderId).catch(() => null),
+    readLibraryIndex(driveFolderId),
+  ])
+  if (!folderName) return empty
   const fresh = indexed !== null && Date.now() - indexed.syncedAt < INDEX_FRESH_MS
-  if (!fresh) {
-    const jobId = await enqueueJob({ kind: 'sync-library', folderId: folder.id, uid: userId })
-    scheduleDrain(jobId)
-  }
+  if (!fresh) scheduleIndexRefresh(driveFolderId, userId, indexed === null)
   if (!indexed) {
     recordMetric('library.index.miss')
-    return { items: [], collections: [], folderName: folder.name, hasFolder: true, preparing: true, version: 0 }
+    return { items: [], collections: [], folderName, hasFolder: true, preparing: true, version: 0 }
   }
   recordMetric('library.index.hit')
   const projected = cachedProjection(indexed.snapshot, indexed.syncedAt, includeDrafts)
   return {
     items: projected.items,
     collections: projected.collections,
-    folderName: folder.name,
+    folderName,
     hasFolder: true,
     preparing: false,
     version: indexed.syncedAt,
@@ -294,6 +294,17 @@ function scheduleDrain(jobId: string): void {
   try {
     after(async () => {
       await drainJob(jobId)
+    })
+  } catch {
+    // Outside a Next.js request context (e.g., background worker or tests), the job queue handles it.
+  }
+}
+
+function scheduleIndexRefresh(folderId: string, userId: string, runNow: boolean): void {
+  try {
+    after(async () => {
+      const jobId = await enqueueJob({ kind: 'sync-library', folderId, uid: userId })
+      if (runNow) await drainJob(jobId)
     })
   } catch {
     // Outside a Next.js request context (e.g., background worker or tests), the job queue handles it.

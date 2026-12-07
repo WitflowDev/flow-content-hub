@@ -1,0 +1,102 @@
+import { beforeEach, expect, test, vi } from 'vitest'
+import { readFolderName } from '@/lib/drive/client'
+import { loadDriveLibrary, type LibrarySnapshot } from '@/lib/drive/library'
+import { drainJob } from '@/lib/jobs/loop'
+import { enqueueJob } from '@/lib/jobs/queue'
+import { readLibraryIndex } from '@/lib/library-index/store'
+
+const { tasks } = vi.hoisted(() => ({
+  tasks: [] as Array<() => Promise<void>>,
+}))
+
+vi.mock('server-only', () => ({}))
+vi.mock('next/server', () => ({
+  after: (task: () => Promise<void>) => {
+    tasks.push(task)
+  },
+}))
+vi.mock('@/lib/drive/client', () => ({
+  readFolderName: vi.fn(),
+  listClientFolder: vi.fn(),
+}))
+vi.mock('@/lib/jobs/loop', () => ({
+  drainJob: vi.fn().mockResolvedValue(undefined),
+}))
+vi.mock('@/lib/jobs/queue', () => ({
+  enqueueJob: vi.fn().mockResolvedValue('sync-library_folder1234567890'),
+  readJob: vi.fn(),
+}))
+vi.mock('@/lib/library-index/store', () => ({
+  readLibraryIndex: vi.fn(),
+  readLibraryIndexMeta: vi.fn(),
+  writeLibraryIndex: vi.fn(),
+}))
+vi.mock('@/lib/observe', () => ({
+  recordMetric: vi.fn(),
+}))
+
+const FOLDER_ID = 'folder1234567890'
+const USER_ID = 'user1234567890'
+
+function stored(syncedAt: number) {
+  const snapshot: LibrarySnapshot = { items: [], collections: [], fileIds: [], thumbs: {} }
+  return { snapshot, syncedAt }
+}
+
+beforeEach(() => {
+  tasks.length = 0
+  vi.clearAllMocks()
+  vi.mocked(readFolderName).mockResolvedValue('Client')
+  vi.mocked(enqueueJob).mockResolvedValue('sync-library_folder1234567890')
+})
+
+test('loadDriveLibrary reads the folder name and the index together', async () => {
+  let releaseName: (name: string) => void = () => {}
+  let releaseIndex: (value: null) => void = () => {}
+  vi.mocked(readFolderName).mockReturnValue(new Promise((resolve) => { releaseName = resolve }))
+  vi.mocked(readLibraryIndex).mockReturnValue(new Promise((resolve) => { releaseIndex = resolve }))
+
+  const pending = loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
+  expect(readFolderName).toHaveBeenCalledWith(FOLDER_ID)
+  expect(readLibraryIndex).toHaveBeenCalledWith(FOLDER_ID)
+
+  releaseName('Client')
+  releaseIndex(null)
+  const view = await pending
+  expect(view.preparing).toBe(true)
+  expect(view.folderName).toBe('Client')
+})
+
+test('a missing index is synced inside after(), and a stale index is only enqueued', async () => {
+  vi.mocked(readLibraryIndex).mockResolvedValue(null)
+  const missing = await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
+  expect(missing.preparing).toBe(true)
+  expect(enqueueJob).not.toHaveBeenCalled()
+  expect(tasks).toHaveLength(1)
+  const missingTask = tasks[0]
+  if (!missingTask) throw new Error('missing index refresh was not scheduled')
+  await missingTask()
+  expect(enqueueJob).toHaveBeenCalledWith({ kind: 'sync-library', folderId: FOLDER_ID, uid: USER_ID })
+  expect(drainJob).toHaveBeenCalledWith('sync-library_folder1234567890')
+
+  tasks.length = 0
+  vi.mocked(enqueueJob).mockClear()
+  vi.mocked(drainJob).mockClear()
+  vi.mocked(readLibraryIndex).mockResolvedValue(stored(Date.now() - 300_001))
+  const stale = await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
+  expect(stale.preparing).toBe(false)
+  expect(enqueueJob).not.toHaveBeenCalled()
+  expect(tasks).toHaveLength(1)
+  const staleTask = tasks[0]
+  if (!staleTask) throw new Error('stale index refresh was not scheduled')
+  await staleTask()
+  expect(enqueueJob).toHaveBeenCalledWith({ kind: 'sync-library', folderId: FOLDER_ID, uid: USER_ID })
+  expect(drainJob).not.toHaveBeenCalled()
+
+  tasks.length = 0
+  vi.mocked(enqueueJob).mockClear()
+  vi.mocked(readLibraryIndex).mockResolvedValue(stored(Date.now()))
+  await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
+  expect(tasks).toHaveLength(0)
+  expect(enqueueJob).not.toHaveBeenCalled()
+})

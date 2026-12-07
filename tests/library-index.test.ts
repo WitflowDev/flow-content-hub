@@ -166,3 +166,36 @@ test('writeLibraryIndex increments version monotonically and retains previous an
   const loaded = await readLibraryIndex('folder1')
   expect(loaded?.snapshot.fileIds).toEqual(['file-v3'])
 })
+
+test('readLibraryIndex keeps a written index in memory for 120s and a later write replaces it', async () => {
+  const { db } = createInMemoryFirestore()
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+  const start = 1_700_000_000_000
+  const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+  try {
+    await writeLibraryIndex('folder-mem', makeSnapshot('warm'), { now: start })
+    vi.mocked(adminDb).mockImplementation(() => {
+      throw new Error('firestore should stay unused while the memory entry is fresh')
+    })
+    const warm = await readLibraryIndex('folder-mem')
+    expect(warm?.snapshot.fileIds).toEqual(['file-warm'])
+
+    now.mockReturnValue(start + 119_000)
+    const stillWarm = await readLibraryIndex('folder-mem')
+    expect(stillWarm?.snapshot.fileIds).toEqual(['file-warm'])
+
+    vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+    const replacedAt = start + 119_000
+    await writeLibraryIndex('folder-mem', makeSnapshot('replaced'), { now: replacedAt })
+    vi.mocked(adminDb).mockImplementation(() => {
+      throw new Error('firestore should stay unused after an in-instance write')
+    })
+    const replaced = await readLibraryIndex('folder-mem')
+    expect(replaced?.snapshot.fileIds).toEqual(['file-replaced'])
+
+    now.mockReturnValue(replacedAt + 121_000)
+    await expect(readLibraryIndex('folder-mem')).rejects.toThrow('firestore should stay unused')
+  } finally {
+    now.mockRestore()
+  }
+})

@@ -13,6 +13,7 @@ export const dynamic = 'force-dynamic'
 
 const placeholderBytes = readFileSync(join(process.cwd(), 'public', 'assets', 'flow-logo-black.png'))
 const MAX_STORED_THUMB_BYTES = 400_000
+const THUMB_CACHE_CONTROL = 'private, max-age=300, stale-while-revalidate=60'
 
 type RouteContext = {
   params: Promise<{ fileId: string }>
@@ -29,7 +30,7 @@ export async function GET(request: Request, context: RouteContext) {
 
   const etag = `W/"thumb-${fileId}-${known.version}"`
   if (matchesEtag(request.headers.get('if-none-match'), etag)) {
-    return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } })
+    return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': THUMB_CACHE_CONTROL } })
   }
 
   const stored = await readStoredThumb(folder.id, fileId)
@@ -91,7 +92,7 @@ function imageHeaders(mimeType: string, etag: string): HeadersInit {
   return {
     'Content-Type': mimeType,
     ETag: etag,
-    'Cache-Control': 'private, no-cache',
+    'Cache-Control': THUMB_CACHE_CONTROL,
   }
 }
 

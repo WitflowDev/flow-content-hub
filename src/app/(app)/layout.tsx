@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from 'react'
 import { redirect } from 'next/navigation'
 import { AppFrame } from '@/components/shell/AppFrame'
 import { ensureUserProfile, type AccountProfile } from '@/lib/firebase/profile'
-import { getFastSessionUser } from '@/lib/firebase/session'
+import { getSessionUser } from '@/lib/firebase/session'
 import { loadAccountNotices } from '@/lib/notifications/sync'
 import { readPreviewTarget } from '@/lib/preview'
 import { resolvePalette, suggestedFlowLogo } from '@/lib/theme-palette'
@@ -10,7 +10,7 @@ import { NotificationsSync } from '@/state/Notifications'
 import type { SessionProfile } from '@/state/Session'
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const user = await getFastSessionUser()
+  const user = await getSessionUser()
   if (!user) redirect('/login')
 
   const [profile, previewTarget] = await Promise.all([ensureUserProfile(user), readPreviewTarget()])

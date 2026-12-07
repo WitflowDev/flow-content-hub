@@ -9,11 +9,11 @@ export type SessionUser = {
   email: string | null
 }
 
-const readVerifiedSession = cache(async function readVerifiedSession(): Promise<SessionUser | null> {
+const readVerifiedSession = cache(async function readVerifiedSession(checkRevoked: boolean): Promise<SessionUser | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value
   if (!token) return null
   try {
-    const decoded = await adminAuth().verifySessionCookie(token, true)
+    const decoded = await adminAuth().verifySessionCookie(token, checkRevoked)
     return { uid: decoded.uid, email: decoded.email ?? null }
   } catch {
     return null
@@ -21,9 +21,9 @@ const readVerifiedSession = cache(async function readVerifiedSession(): Promise<
 })
 
 export async function getSessionUser(): Promise<SessionUser | null> {
-  return readVerifiedSession()
+  return readVerifiedSession(true)
 }
 
 export async function getFastSessionUser(): Promise<SessionUser | null> {
-  return readVerifiedSession()
+  return readVerifiedSession(false)
 }

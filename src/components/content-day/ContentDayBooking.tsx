@@ -150,7 +150,7 @@ export function ContentDayBooking({
     const to = dateKey(end)
     const controller = new AbortController()
     let active = true
-    void fetch(`/api/content-day/availability?from=${from}&to=${to}`, { signal: controller.signal, cache: 'no-store' })
+    void fetch(`/api/content-day/availability?from=${from}&to=${to}`, { signal: controller.signal })
       .then(async (response) => {
         const body: unknown = await response.json().catch(() => null)
         if (!active) return

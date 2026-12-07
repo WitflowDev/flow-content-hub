@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { Icon } from '@/components/icons'
 import type { IconName } from '@/components/icons'
 import { ClientMark } from '@/components/shell/ClientMark'
@@ -36,10 +36,14 @@ function activeNav(pathname: string): NavId | null {
 
 export function Sidebar() {
   const pathname = usePathname()
+  const router = useRouter()
   const active = activeNav(pathname)
   const { mobileNav, navigate, toggleMobileNav } = useApp()
   const profile = useSession()
   const adminActive = pathname.startsWith('/admin')
+  const prefetch = (url: string) => {
+    router.prefetch(url)
+  }
 
   return (
     <aside className={mobileNav ? 'sidebar open' : 'sidebar'}>
@@ -65,6 +69,8 @@ export function Sidebar() {
               key={item.id}
               type="button"
               className={active === item.id ? 'nav-item active' : 'nav-item'}
+              onMouseEnter={() => prefetch(item.url)}
+              onFocus={() => prefetch(item.url)}
               onClick={() => navigate(item.url, true)}
             >
               <Icon name={item.icon} />
@@ -75,6 +81,8 @@ export function Sidebar() {
             <button
               type="button"
               className={adminActive ? 'nav-item active' : 'nav-item'}
+              onMouseEnter={() => prefetch('/admin')}
+              onFocus={() => prefetch('/admin')}
               onClick={() => navigate('/admin', true)}
             >
               <Icon name="grid" />
