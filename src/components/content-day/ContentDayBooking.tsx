@@ -18,17 +18,17 @@ import {
   type ContentDayPlanId,
   type ContentDayRequest,
 } from '@/lib/content-day'
+import { useDialog } from '@/lib/use-dialog'
 
-const opening = firstContentDay()
 const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' })
 
-function nextOpenDay(busy: ReadonlySet<string>): Date {
-  const cursor = new Date(opening.minDate)
+function nextOpenDay(busy: ReadonlySet<string>, minDate: Date, fallback: Date): Date {
+  const cursor = new Date(minDate)
   for (let index = 0; index < 370; index += 1) {
-    if (canRequestContentDay(cursor, opening.minDate, busy)) return new Date(cursor)
+    if (canRequestContentDay(cursor, minDate, busy)) return new Date(cursor)
     cursor.setDate(cursor.getDate() + 1)
   }
-  return opening.date
+  return fallback
 }
 
 function isAvailability(value: unknown): value is { configured: boolean; busy: string[] } {
@@ -102,25 +102,37 @@ export function ContentDayBooking({
   const [saved, setSaved] = useState<ContentDayDraft | null>(null)
   const [localPlan, setLocalPlan] = useState<ContentDayPlanId>('quarterly')
   const plan = mode === 'ask' ? (planProp ?? 'quarterly') : localPlan
-  const [month, setMonth] = useState(() => new Date(opening.date.getFullYear(), opening.date.getMonth(), 1))
-  const [selected, setSelected] = useState<Date>(opening.date)
+  const [month, setMonth] = useState<Date | null>(null)
+  const [selected, setSelected] = useState<Date | null>(null)
+  const [lastMonth, setLastMonth] = useState<Date | null>(null)
+  const [opening, setOpening] = useState<ReturnType<typeof firstContentDay> | null>(null)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [company, setCompany] = useState('')
 
   useEffect(() => {
-    if (mode !== 'send') return
-    const draft = readContentDayDraft()
-    if (!draft) return
-    const date = parseDateKey(draft.date)
-    setSaved(draft)
-    setLocalPlan(draft.plan)
-    setName(draft.name)
-    setEmail(draft.email)
-    setCompany(draft.company)
-    if (!date) return
-    setSelected(date)
-    setMonth(new Date(date.getFullYear(), date.getMonth(), 1))
+    const next = firstContentDay()
+    const horizon = new Date()
+    setOpening(next)
+    setLastMonth(new Date(horizon.getFullYear(), horizon.getMonth() + 12, 1))
+    if (mode === 'send') {
+      const draft = readContentDayDraft()
+      if (draft) {
+        const date = parseDateKey(draft.date)
+        setSaved(draft)
+        setLocalPlan(draft.plan)
+        setName(draft.name)
+        setEmail(draft.email)
+        setCompany(draft.company)
+        if (date) {
+          setSelected(date)
+          setMonth(new Date(date.getFullYear(), date.getMonth(), 1))
+          return
+        }
+      }
+    }
+    setSelected(next.date)
+    setMonth(new Date(next.date.getFullYear(), next.date.getMonth(), 1))
   }, [mode])
 
   useEffect(() => {
@@ -143,7 +155,7 @@ export function ContentDayBooking({
   }, [loadAvailability])
 
   useEffect(() => {
-    if (!loadAvailability) return undefined
+    if (!loadAvailability || !opening) return undefined
     const end = new Date()
     end.setMonth(end.getMonth() + 12)
     const from = dateKey(opening.minDate)
@@ -161,7 +173,10 @@ export function ContentDayBooking({
         if (!body.configured) return
         const next = new Set(body.busy)
         setBlocked(next)
-        setSelected((current) => (canRequestContentDay(current, opening.minDate, next) ? current : nextOpenDay(next)))
+        setSelected((current) => {
+          if (current && canRequestContentDay(current, opening.minDate, next)) return current
+          return nextOpenDay(next, opening.minDate, opening.date)
+        })
       })
       .catch((error: unknown) => {
         if (!active) return
@@ -172,7 +187,7 @@ export function ContentDayBooking({
       active = false
       controller.abort()
     }
-  }, [loadAvailability])
+  }, [loadAvailability, opening])
 
   const [invalid, setInvalid] = useState<'name' | 'email' | 'company' | null>(null)
   const [blocked, setBlocked] = useState<ReadonlySet<string>>(new Set())
@@ -186,13 +201,11 @@ export function ContentDayBooking({
   const [submitting, setSubmitting] = useState(false)
   const [savedRequest, setSavedRequest] = useState<ContentDayDraft | null>(null)
   const [ready, setReady] = useState<ContentDayDraft | null>(null)
-  const minDate = opening.minDate
-  const firstMonth = useMemo(() => new Date(opening.date.getFullYear(), opening.date.getMonth(), 1), [])
-  const lastMonth = useMemo(() => {
-    const today = new Date()
-    return new Date(today.getFullYear(), today.getMonth() + 12, 1)
-  }, [])
+  const confirmRef = useDialog<HTMLDivElement>(ready !== null, () => setReady(null), false)
+  const minDate = opening?.minDate ?? null
+  const firstMonth = opening ? new Date(opening.date.getFullYear(), opening.date.getMonth(), 1) : null
   const cells = useMemo(() => {
+    if (!month) return []
     const year = month.getFullYear()
     const monthIndex = month.getMonth()
     const lead = (new Date(year, monthIndex, 1).getDay() + 6) % 7
@@ -221,6 +234,7 @@ export function ContentDayBooking({
   }
 
   function shiftMonth(diff: number) {
+    if (!month || !firstMonth || !lastMonth) return
     const next = new Date(month.getFullYear(), month.getMonth() + diff, 1)
     if (next < firstMonth || next > lastMonth) return
     setMonth(next)
@@ -245,7 +259,7 @@ export function ContentDayBooking({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting || savedRequest) return
+    if (submitting || savedRequest || !selected || !minDate) return
     const next = collect()
     if (!next || !selected) return
     if (calendarError || !canRequestContentDay(selected, minDate, blocked)) {
@@ -301,7 +315,12 @@ export function ContentDayBooking({
   const chosen = contentDayPlans[plan]
 
   function dayIsOpen(date: Date): boolean {
+    if (!minDate) return false
     return !calendarError && canRequestContentDay(date, minDate, blocked)
+  }
+
+  if (!opening || !month || !selected || !minDate || !firstMonth || !lastMonth) {
+    return <div ref={containerRef} className="booking-grid" aria-busy="true" />
   }
 
   return (
@@ -437,8 +456,16 @@ export function ContentDayBooking({
       </div>
     </div>
       {ready ? (
-        <div className="booking-confirm" role="dialog" aria-modal="true" aria-label="Finish the Content Day request">
-          <div className="booking-confirm-card">
+        <div className="booking-confirm" onClick={() => setReady(null)}>
+          <div
+            ref={confirmRef}
+            className="booking-confirm-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Finish the Content Day request"
+            tabIndex={-1}
+            onClick={(event) => event.stopPropagation()}
+          >
             <span className="eyebrow">BEFORE THIS IS FINISHED</span>
             <h3>Create an account to keep this request.</h3>
             <p>

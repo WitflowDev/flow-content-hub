@@ -1,6 +1,7 @@
 .theme-showroom {
   background: var(--bg);
   color: var(--text);
+  color-scheme: dark;
   --bg: #000;
   --surface: #0a0a0a;
   --surface-soft: #111;
@@ -147,6 +148,8 @@
 .theme-showroom .guide-modal-media {background:var(--surface-soft)}
 .theme-showroom .service-index-links button {background:var(--surface-soft);color:var(--text);border-color:var(--line)}
 .theme-showroom .content-day-embed {
+  min-height:0;
+  background:var(--bg);
   color:var(--text);
   font-family:inherit;
 }
@@ -502,4 +505,26 @@
   background:var(--flow);
   color:var(--on-accent);
   border-color:var(--flow);
+}
+@media (max-width:900px) {
+  .theme-showroom .topbar {
+    padding-top:env(safe-area-inset-top);
+    height:calc(72px + env(safe-area-inset-top));
+  }
+  .theme-showroom .page {padding-top:calc(84px + env(safe-area-inset-top))}
+  .theme-showroom .global-search input,
+  .theme-showroom .content-search input,
+  .theme-showroom input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]),
+  .theme-showroom select,
+  .theme-showroom textarea,
+  .theme-showroom .sort-select,
+  .theme-showroom select.status {font-size:16px}
+}
+@media (max-width:650px) {
+  .theme-showroom .topbar {
+    padding-top:env(safe-area-inset-top);
+    height:calc(64px + env(safe-area-inset-top));
+  }
+  .theme-showroom .page {padding-top:calc(78px + env(safe-area-inset-top))}
+  .theme-showroom .showroom-hero-copy {padding-top:calc(88px + env(safe-area-inset-top))}
 }

@@ -11,6 +11,7 @@ import type { AdminCollectionDetail, AdminCollectionRow, AdminPost } from '@/lib
 import { pressLabel, readPressLicense, type PressLicense } from '@/lib/press'
 import { suggestArchiveFields } from '@/lib/press/suggest'
 import { useApp } from '@/state/AppState'
+import { useDialog } from '@/lib/use-dialog'
 
 type Editor =
   | { kind: 'collection' }
@@ -31,6 +32,7 @@ export function AdminCollectionBoard({ collection, onBack }: { collection: Admin
   const [selected, setSelected] = useState<string[]>([])
   const [confirmSelection, setConfirmSelection] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const selectionRef = useDialog<HTMLDivElement>(confirmSelection, () => setConfirmSelection(false), deleting)
   const selectAllRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -177,8 +179,21 @@ export function AdminCollectionBoard({ collection, onBack }: { collection: Admin
         </>
       ) : null}
       {confirmSelection ? (
-        <div className="confirm-layer">
-          <div className="card confirm-dialog" role="dialog" aria-modal="true">
+        <div
+          className="confirm-layer"
+          onClick={() => {
+            if (!deleting) setConfirmSelection(false)
+          }}
+        >
+          <div
+            ref={selectionRef}
+            className="card confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Delete files"
+            tabIndex={-1}
+            onClick={(event) => event.stopPropagation()}
+          >
             <h2>Delete files</h2>
             <p>{selectionDeleteCopy(selectedPosts)}</p>
             <p>They are removed from this collection and from any carousel that uses them.</p>
@@ -256,6 +271,11 @@ function CollectionEditor({
   )
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const deleteRef = useDialog<HTMLDivElement>(
+    confirmDelete && editor.kind === 'collection',
+    () => setConfirmDelete(false),
+    saving,
+  )
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -492,8 +512,21 @@ function CollectionEditor({
         </div>
       </form>
       {confirmDelete && editor.kind === 'collection' ? (
-        <div className="confirm-layer">
-          <div className="card confirm-dialog" role="dialog" aria-modal="true">
+        <div
+          className="confirm-layer"
+          onClick={() => {
+            if (!saving) setConfirmDelete(false)
+          }}
+        >
+          <div
+            ref={deleteRef}
+            className="card confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Delete collection"
+            tabIndex={-1}
+            onClick={(event) => event.stopPropagation()}
+          >
             <h2>Delete collection</h2>
             <p>{collectionDeleteCopy(detail.posts)}</p>
             {detail.posts.length > 0 ? <p>The files in this collection are deleted too.</p> : null}

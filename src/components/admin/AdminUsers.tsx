@@ -73,6 +73,7 @@ export function AdminUsers({
   const bannerPreviewRef = useRef(bannerPreview)
   bannerPreviewRef.current = bannerPreview
   const skipInitialLoadRef = useRef(hasInitial)
+  const actionLock = useRef(false)
 
   useEffect(() => {
     return () => {
@@ -220,7 +221,8 @@ export function AdminUsers({
   }
 
   async function onSave() {
-    if (busy) return
+    if (actionLock.current || busy) return
+    actionLock.current = true
     setBusy(true)
     const editingId = editor.mode === 'edit' ? editor.id : ''
     const created = editor.mode === 'create'
@@ -265,12 +267,14 @@ export function AdminUsers({
     } catch {
       toast('The account could not be saved.')
     } finally {
+      actionLock.current = false
       setBusy(false)
     }
   }
 
   async function onRemoveLogo() {
-    if (busy || editor.mode !== 'edit') return
+    if (actionLock.current || busy || editor.mode !== 'edit') return
+    actionLock.current = true
     setBusy(true)
     try {
       const result = await clearClientLogo(editor.id)
@@ -290,12 +294,14 @@ export function AdminUsers({
     } catch {
       toast('The logo could not be removed.')
     } finally {
+      actionLock.current = false
       setBusy(false)
     }
   }
 
   async function onRemoveBanner() {
-    if (busy || editor.mode !== 'edit') return
+    if (actionLock.current || busy || editor.mode !== 'edit') return
+    actionLock.current = true
     setBusy(true)
     try {
       const result = await clearClientBanner(editor.id)
@@ -315,12 +321,14 @@ export function AdminUsers({
     } catch {
       toast('The banner could not be removed.')
     } finally {
+      actionLock.current = false
       setBusy(false)
     }
   }
 
   async function onDelete(id: string) {
-    if (busy) return
+    if (actionLock.current || busy) return
+    actionLock.current = true
     setBusy(true)
     try {
       const result = await deleteAdminUser(id)
@@ -341,6 +349,7 @@ export function AdminUsers({
     } catch {
       toast('The account could not be deleted.')
     } finally {
+      actionLock.current = false
       setBusy(false)
     }
   }

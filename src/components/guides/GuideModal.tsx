@@ -1,29 +1,22 @@
 'use client'
 
-import { useEffect } from 'react'
 import { Icon } from '@/components/icons'
 import { TutorialImage } from '@/components/guides/TutorialImage'
 import { guides } from '@/data/guides'
+import { useDialog } from '@/lib/use-dialog'
 import { useApp } from '@/state/AppState'
 
 export function GuideModal({ id }: { id: string }) {
   const { closeGuide } = useApp()
   const guide = guides.find((item) => item.id === id) ?? guides[0]
-
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') closeGuide()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [closeGuide])
+  const panelRef = useDialog<HTMLElement>(true, closeGuide, false)
 
   if (!guide) return null
 
   return (
     <>
       <div className="modal-backdrop" onClick={closeGuide} />
-      <section className="guide-modal card" role="dialog" aria-modal="true" aria-label={guide.title}>
+      <section ref={panelRef} className="guide-modal card" role="dialog" aria-modal="true" aria-label={guide.title} tabIndex={-1}>
         <button type="button" className="modal-close" aria-label="Close guide" onClick={closeGuide}>
           <Icon name="close" />
         </button>

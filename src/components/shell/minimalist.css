@@ -22,11 +22,24 @@
   --radius-sm: 0;
   font-family: "Helvetica Neue", Helvetica, Inter, Arial, sans-serif;
   scrollbar-color: #e2e2e2 #ffffff;
+  color-scheme: light;
 }
 .theme-minimalist,
 .theme-minimalist * {
   border-radius: 0 !important;
+}
+.theme-minimalist *:not(:focus-visible):not(.toast):not(.popover):not(.notification-pop) {
   box-shadow: none !important;
+}
+.theme-minimalist :focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.theme-minimalist .toast,
+.theme-minimalist .popover,
+.theme-minimalist .notification-pop {
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 32px rgba(17, 17, 17, .16);
 }
 .theme-minimalist ::-webkit-scrollbar {width:8px;height:8px}
 .theme-minimalist ::-webkit-scrollbar-track {background:#ffffff;border-left:1px solid #e2e2e2}
@@ -387,6 +400,8 @@
 .theme-minimalist .kebab-menu a:hover,
 .theme-minimalist .kebab-menu button:hover {background:var(--surface-soft);color:var(--text)}
 .theme-minimalist .content-day-embed {
+  min-height:0;
+  background:var(--bg);
   color:var(--text);
   font-family:inherit;
 }
@@ -517,4 +532,21 @@
   .theme-minimalist .media-card .kebab-wrap {top:6px;right:8px}
   .theme-minimalist .btn,
   .theme-minimalist .search-submit {letter-spacing:.08em}
+}
+@media (max-width:900px) {
+  .theme-minimalist .topbar {
+    padding-top:env(safe-area-inset-top);
+    height:calc(64px + env(safe-area-inset-top));
+  }
+  .theme-minimalist .sidebar {
+    padding-top:calc(36px + env(safe-area-inset-top));
+    padding-bottom:calc(32px + env(safe-area-inset-bottom));
+  }
+  .theme-minimalist .global-search input,
+  .theme-minimalist .content-search input,
+  .theme-minimalist input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]),
+  .theme-minimalist select,
+  .theme-minimalist textarea,
+  .theme-minimalist .sort-select,
+  .theme-minimalist select.status {font-size:16px}
 }

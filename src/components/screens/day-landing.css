@@ -1,6 +1,6 @@
 .day-landing {
   --header: 76px;
-  min-height: 100vh;
+  min-height: 100dvh;
   background: #fff;
   color: var(--text);
   font-family: Inter, "Segoe UI", Arial, sans-serif;
@@ -185,8 +185,8 @@
 .day-landing .day-content h2 {font-size:clamp(27px,2.8vw,35px);line-height:1.12;letter-spacing:-.045em;font-weight:800;margin:9px 0 12px}
 .day-landing .day-content > p {font-size:13.6px;line-height:1.65;color:var(--muted);margin:0 0 19px;max-width:460px}
 .day-landing .day-content > p strong {color:var(--text)}
-.day-landing .deliverables {display:grid;grid-template-columns:1fr 1fr;column-gap:18px;row-gap:16px}
-.day-landing .deliverables > div {padding-top:11px;border-top:1px solid var(--line)}
+.day-landing .deliverables {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:18px;row-gap:16px}
+.day-landing .deliverables > div {min-width:0;padding-top:11px;border-top:1px solid var(--line)}
 .day-landing .deliverables strong {display:block;font-size:13px;margin-bottom:4px}
 .day-landing .deliverables span {display:block;font-size:11px;color:var(--muted);line-height:1.4}
 .day-landing .pricing-heading {margin-bottom:16px}
@@ -336,7 +336,7 @@
   .day-landing .feature-visual {height:170px}
   .day-landing .contentday-section {grid-template-columns:1fr;gap:22px}
   .day-landing .day-visual {height:300px}
-  .day-landing .deliverables {grid-template-columns:repeat(4,1fr)}
+  .day-landing .deliverables {grid-template-columns:repeat(4,minmax(0,1fr))}
   .day-landing .pricing-grid,.day-landing .booking-grid,.day-landing .landing-marks {grid-template-columns:1fr}
   .day-landing .landing-marks {justify-items:center;gap:16px}
   .day-landing .landing-marks p,.day-landing .landing-marks p:last-child {text-align:center;max-width:520px}
@@ -354,11 +354,12 @@
   .day-landing {--header:66px}
   .day-landing .container,.day-landing .landing-foot {width:calc(100% - 32px)}
   .day-landing .brand img {width:112px}
-  .day-landing .header-inner {gap:9px}
-  .day-landing .header-nav {display:none;position:absolute;top:var(--header);left:0;right:0;background:#fff;border-bottom:1px solid var(--line);box-shadow:var(--shadow-sm);padding:10px 16px 16px;align-items:flex-start;gap:0;flex-direction:column}
+  .day-landing .site-header {padding-top:env(safe-area-inset-top);height:calc(var(--header) + env(safe-area-inset-top))}
+  .day-landing .header-inner {gap:9px;min-width:0}
+  .day-landing .brand {min-width:0}
+  .day-landing .header-nav {display:none;position:absolute;top:calc(var(--header) + env(safe-area-inset-top));left:0;right:0;background:#fff;border-bottom:1px solid var(--line);box-shadow:var(--shadow-sm);padding:10px 16px 16px;align-items:flex-start;gap:0;flex-direction:column}
   .day-landing .header-nav.open {display:flex}
-  .day-landing .header-nav a {display:block;padding:11px 0;font-size:13px;width:100%}
-  .day-landing .header-cta {margin-left:auto;min-height:37px;padding:0 10px;font-size:10.5px;gap:4px}
+  .day-landing .header-cta {margin-left:auto;min-height:37px;padding:0 10px;font-size:10.5px;gap:4px;min-width:0;white-space:normal}
   .day-landing .menu-toggle {display:grid;place-items:center}
   .day-landing .hero h1 {font-size:clamp(32px,8.5vw,45px);overflow-wrap:break-word}
   .day-landing .btn:not(.header-cta) {white-space:normal;text-align:center}
@@ -368,10 +369,11 @@
   .day-landing .section-heading {display:block}
   .day-landing .section-heading p {margin-top:7px}
   .day-landing .feature-grid {grid-template-columns:1fr;gap:10px}
-  .day-landing .feature-card {display:grid;grid-template-columns:47% 1fr;min-height:128px}
+  .day-landing .feature-card {display:grid;grid-template-columns:47% minmax(0,1fr);min-height:128px}
+  .day-landing .feature-card > * {min-width:0}
   .day-landing .feature-visual {height:100%;min-height:128px;border-bottom:0;border-right:1px solid var(--line)}
   .day-landing .day-visual {height:235px;gap:10px}
-  .day-landing .deliverables {grid-template-columns:repeat(2,1fr)}
+  .day-landing .deliverables {grid-template-columns:repeat(2,minmax(0,1fr))}
   .day-landing .plan-top,.day-landing .plan-cadence,.day-landing .plan-value {min-height:0}
   .day-landing .package-intro {flex-basis:100%}
   .day-landing .calendar-card,.day-landing .booking-card {padding:16px}
@@ -386,4 +388,31 @@
 }
 @media (max-width:370px) {
   .day-landing .field-row {grid-template-columns:1fr}
+}
+.day-landing.content-day-embed {
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+.day-landing.content-day-embed .package-inclusions span,
+.day-landing.content-day-embed .package-intro,
+.day-landing.content-day-embed .plan-note,
+.day-landing.content-day-embed .calendar-hint,
+.day-landing.content-day-embed .calendar-hint strong,
+.day-landing.content-day-embed .weekdays span,
+.day-landing.content-day-embed .field label,
+.day-landing.content-day-embed .booking-summary small,
+.day-landing.content-day-embed .form-message {
+  color: var(--muted);
+}
+.day-landing.content-day-embed .form-message.error {color: var(--danger)}
+.day-landing.content-day-embed .calendar-top h3,
+.day-landing.content-day-embed .booking-summary strong,
+.day-landing.content-day-embed .booking-confirm-card h3 {color: var(--text)}
+@media (max-width: 900px) {
+  .day-landing .field input,
+  .day-landing .field select,
+  .day-landing .field textarea {
+    font-size: 16px;
+  }
 }

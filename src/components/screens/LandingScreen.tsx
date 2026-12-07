@@ -6,6 +6,7 @@ import { ContentDayBooking } from '@/components/content-day/ContentDayBooking'
 import { HubPreview } from '@/components/screens/HubPreview'
 import { LOGO_BLACK, Logo } from '@/components/shell/Logo'
 import { contentDayPlans as plans, type ContentDayPlanId as PlanId } from '@/lib/content-day'
+import { useDialog } from '@/lib/use-dialog'
 
 type Lightbox = { src: string; title: string }
 
@@ -168,6 +169,7 @@ export function LandingScreen() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [plan, setPlan] = useState<PlanId>('quarterly')
   const [lightbox, setLightbox] = useState<Lightbox | null>(null)
+  const lightboxRef = useDialog<HTMLDivElement>(lightbox !== null, () => setLightbox(null), false)
 
   useEffect(() => {
     if (window.location.hash !== '#agenda') return
@@ -555,8 +557,16 @@ export function LandingScreen() {
       </footer>
 
       {lightbox ? (
-        <div className="image-dialog" role="dialog" aria-modal="true" aria-label="Platform preview" onClick={() => setLightbox(null)}>
-          <div className="image-panel" onClick={(event) => event.stopPropagation()}>
+        <div className="image-dialog" onClick={() => setLightbox(null)}>
+          <div
+            ref={lightboxRef}
+            className="image-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Platform preview"
+            tabIndex={-1}
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="dialog-head">
               <strong>{lightbox.title}</strong>
               <button type="button" aria-label="Close preview" onClick={() => setLightbox(null)}>

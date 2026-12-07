@@ -12,6 +12,7 @@ import { confirmContentDay, deleteContentDay, rejectContentDay } from '@/lib/adm
 import { deleteAdminCollection } from '@/lib/admin/content'
 import { setCollectionPublished, setRequestStatus } from '@/lib/admin/actions'
 import { contentDayPlans, formatContentDay, parseDateKey, type ContentDayRequest } from '@/lib/content-day'
+import { useDialog } from '@/lib/use-dialog'
 import type { DownloadEvent } from '@/lib/admin/downloads'
 import type { AdminAccount, AdminCollectionRow, AdminUser, ServiceRequestRow, ServiceRequestStatus } from '@/lib/admin/types'
 import type { MetricReading } from '@/lib/observe'
@@ -92,6 +93,11 @@ export function AdminScreen({
   const [rejectingDays, setRejectingDays] = useState<Set<string>>(() => new Set())
   const [deleteDayTarget, setDeleteDayTarget] = useState<ContentDayRequest | null>(null)
   const [deletingDayId, setDeletingDayId] = useState('')
+  const cancelDayRef = useDialog<HTMLDivElement>(
+    deleteDayTarget !== null,
+    () => setDeleteDayTarget(null),
+    Boolean(deletingDayId),
+  )
   const opened = openedId ? (collections.find((collection) => collection.id === openedId) ?? null) : null
   const clientCollections = clientId === 'all' ? collections : collections.filter((collection) => collection.accountId === clientId)
   const visibleCollections = showAll ? clientCollections : clientCollections.slice(0, PREVIEW_COUNT)
@@ -459,8 +465,21 @@ export function AdminScreen({
         />
       ) : null}
       {deleteDayTarget ? (
-        <div className="admin-confirm-backdrop" role="dialog" aria-modal="true" aria-label="Cancel confirmed Content Day">
-          <div className="admin-confirm-dialog">
+        <div
+          className="admin-confirm-backdrop"
+          onClick={() => {
+            if (!deletingDayId) setDeleteDayTarget(null)
+          }}
+        >
+          <div
+            ref={cancelDayRef}
+            className="admin-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Cancel confirmed Content Day"
+            tabIndex={-1}
+            onClick={(event) => event.stopPropagation()}
+          >
             <span className="eyebrow">Content Day</span>
             <h3>Cancel confirmed Content Day?</h3>
             <p>

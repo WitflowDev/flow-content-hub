@@ -20,6 +20,7 @@
   --civic-navy-2: #163863;
   --civic-navy-line: #1e3a5f;
   --civic-ochre: #b47b2b;
+  --civic-ochre-ink: #7a4e12;
   --shadow: none;
   --shadow-sm: none;
   --sidebar: 272px;
@@ -28,6 +29,7 @@
   font-family: inherit;
   font-size: 14px;
   scrollbar-color: #94a3b8 #f1f5f9;
+  color-scheme: light;
 }
 .theme-institutional button,
 .theme-institutional input,
@@ -206,7 +208,7 @@
   font-weight: 600;
   letter-spacing: .08em;
   text-transform: uppercase;
-  color: var(--civic-ochre);
+  color: var(--civic-ochre-ink);
 }
 .theme-institutional .page-title p,
 .theme-institutional .civic-hero-note {color: var(--muted); font-size: 14px; line-height: 1.55}
@@ -386,7 +388,7 @@
   color: var(--civic-navy);
   filter: none;
 }
-.theme-institutional .favorite-btn.on {color: var(--civic-ochre)}
+.theme-institutional .favorite-btn.on {color: var(--civic-ochre-ink)}
 .theme-institutional .media-card .favorite-btn {top: 10px; right: 10px; bottom: auto; left: auto}
 .theme-institutional .tag,
 .theme-institutional .asset-tag-row .tag:not(.collection),
@@ -442,7 +444,7 @@
   border-radius: 6px;
 }
 .theme-institutional .admin-page > .page-head {margin-bottom: 28px}
-.theme-institutional .content-day-embed {color: var(--text)}
+.theme-institutional .content-day-embed {min-height:0;background:var(--bg);color:var(--text)}
 .theme-institutional .content-day-embed .package-inclusions,
 .theme-institutional .content-day-embed .calendar-card,
 .theme-institutional .content-day-embed .booking-card,
@@ -550,4 +552,21 @@
   .theme-institutional .media-card .media-card-meta {padding: 10px 40px 12px 10px}
   .theme-institutional .media-card .kebab-wrap {top: 8px; right: 8px}
   .theme-institutional .media-card-title {font-size: 14px}
+}
+@media (max-width: 900px) {
+  .theme-institutional .topbar {
+    padding-top: env(safe-area-inset-top);
+    height: calc(64px + env(safe-area-inset-top));
+  }
+  .theme-institutional .sidebar {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .theme-institutional .global-search input,
+  .theme-institutional .content-search input,
+  .theme-institutional input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]),
+  .theme-institutional select,
+  .theme-institutional textarea,
+  .theme-institutional .sort-select,
+  .theme-institutional select.status {font-size: 16px}
 }

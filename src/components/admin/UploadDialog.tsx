@@ -82,6 +82,7 @@ export function UploadDialog({
   const photosRef = useRef<PhotoDraft[]>([])
   photosRef.current = photos
   const uploadControllerRef = useRef<AbortController | null>(null)
+  const submitLock = useRef(false)
   const [uploading, setUploading] = useState(false)
   const [retryingFinalization, setRetryingFinalization] = useState(false)
   const [progress, setProgress] = useState('')
@@ -112,7 +113,9 @@ export function UploadDialog({
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (submitLock.current || busy) return
+    submitLock.current = true
+    try {
     if (!accountId) {
       setError('Choose a client account.')
       return
@@ -140,6 +143,7 @@ export function UploadDialog({
     const controller = new AbortController()
     uploadControllerRef.current = controller
 
+    try {
     const result = await runSingleFormatUpload({
       accountId,
       destination,
@@ -157,10 +161,6 @@ export function UploadDialog({
       onProgress: setProgress,
     })
 
-    uploadControllerRef.current = null
-    setUploading(false)
-    setProgress('')
-
     if (result.ok) {
       onUploaded()
       return
@@ -168,6 +168,14 @@ export function UploadDialog({
 
     setRecovery(result)
     setError(result.error)
+    } finally {
+      uploadControllerRef.current = null
+      setUploading(false)
+      setProgress('')
+    }
+    } finally {
+      submitLock.current = false
+    }
   }
 
   function updatePhoto(next: PhotoDraft) {
@@ -227,6 +235,7 @@ export function UploadDialog({
     const controller = new AbortController()
     uploadControllerRef.current = controller
 
+    try {
     const result = await runSeveralFormatUpload({
       accountId,
       destination,
@@ -242,10 +251,6 @@ export function UploadDialog({
       onProgress: setProgress,
     })
 
-    uploadControllerRef.current = null
-    setUploading(false)
-    setProgress('')
-
     if (result.ok) {
       onUploaded()
       return
@@ -253,13 +258,19 @@ export function UploadDialog({
 
     setRecovery(result)
     setError(result.error)
+    } finally {
+      uploadControllerRef.current = null
+      setUploading(false)
+      setProgress('')
+    }
   }
 
   async function onRetryFinalization() {
-    if (!recovery?.pendingFinalization || busy) return
+    if (!recovery?.pendingFinalization || busy || submitLock.current) return
+    submitLock.current = true
     setRetryingFinalization(true)
+    try {
     const retried = await finalizeUploadBatch(recovery.pendingFinalization)
-    setRetryingFinalization(false)
 
     if (retried.ok && retried.pending.completeBatch) {
       setRecovery(null)
@@ -286,6 +297,10 @@ export function UploadDialog({
       pendingFinalization: retried.pending,
     })
     setError(retried.error)
+    } finally {
+      setRetryingFinalization(false)
+      submitLock.current = false
+    }
   }
 
   return (

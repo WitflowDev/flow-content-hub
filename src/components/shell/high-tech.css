@@ -9,7 +9,7 @@
   --line-dark: #323238;
   --text: #f4f4f5;
   --muted: #8e8e93;
-  --muted2: #636366;
+  --muted2: #a1a1aa;
   --flow: #ff4d00;
   --flow-dark: #ff4d00;
   --flow-soft: rgba(255,77,0,.12);
@@ -24,6 +24,7 @@
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-weight: 400;
   scrollbar-color: #242428 #0b0b0c;
+  color-scheme: dark;
 }
 .theme-high-tech button,
 .theme-high-tech input,
@@ -134,7 +135,7 @@
   padding:1px 6px;
 }
 .theme-high-tech .global-search input::placeholder,
-.theme-high-tech .content-search input::placeholder {color:var(--muted2)}
+.theme-high-tech .content-search input::placeholder {color:var(--muted)}
 .theme-high-tech .global-search:focus-within,
 .theme-high-tech .content-search:focus-within {border-color:var(--muted)}
 .theme-high-tech .icon-btn,
@@ -535,7 +536,7 @@
 .theme-high-tech .collection-detail-page .section,
 .theme-high-tech .collection-detail-page .share-link,
 .theme-high-tech .collection-detail-page .flow-tip {margin-left:32px;margin-right:32px}
-.theme-high-tech .content-day-embed {color:var(--text);font-family:inherit}
+.theme-high-tech .content-day-embed {min-height:0;background:var(--bg);color:var(--text);font-family:inherit}
 .theme-high-tech .content-day-embed .package-inclusions,
 .theme-high-tech .content-day-embed .calendar-card,
 .theme-high-tech .content-day-embed .booking-card,
@@ -740,4 +741,21 @@
   .theme-high-tech .collections-grid {gap:12px}
   .theme-high-tech .media-card .media-card-meta {padding:10px 40px 12px 10px}
   .theme-high-tech .media-card .kebab-wrap {top:6px;right:8px}
+}
+@media (max-width:900px) {
+  .theme-high-tech .topbar {
+    padding-top:env(safe-area-inset-top);
+    height:calc(56px + env(safe-area-inset-top));
+  }
+  .theme-high-tech .sidebar {
+    padding-top:env(safe-area-inset-top);
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  .theme-high-tech .global-search input,
+  .theme-high-tech .content-search input,
+  .theme-high-tech input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]),
+  .theme-high-tech select,
+  .theme-high-tech textarea,
+  .theme-high-tech .sort-select,
+  .theme-high-tech select.status {font-size:16px}
 }

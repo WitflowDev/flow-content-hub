@@ -1,11 +1,25 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { serviceCompanies, type ServiceCompany, type ServiceTheme } from '@/data/services'
 import { useApp } from '@/state/AppState'
 
 type Layout = 'desktop' | 'drawer'
+
+function subscribeServiceLayout(onStoreChange: () => void) {
+  const media = window.matchMedia('(max-width: 900px)')
+  media.addEventListener('change', onStoreChange)
+  return () => media.removeEventListener('change', onStoreChange)
+}
+
+function readServiceLayout(): Layout {
+  return window.matchMedia('(max-width: 900px)').matches ? 'drawer' : 'desktop'
+}
+
+function serviceLayoutServer(): null {
+  return null
+}
 
 type Flyout = {
   companyId: string
@@ -16,17 +30,9 @@ type Flyout = {
 
 export function ServiceMenu({ pathname }: { pathname: string }) {
   const { navigate } = useApp()
-  const [layout, setLayout] = useState<Layout>('desktop')
+  const layout = useSyncExternalStore(subscribeServiceLayout, readServiceLayout, serviceLayoutServer)
   const [flyout, setFlyout] = useState<Flyout | null>(null)
   const closeTimer = useRef<number>(0)
-
-  useEffect(() => {
-    const drawer = window.matchMedia('(max-width: 900px)')
-    const apply = () => setLayout(drawer.matches ? 'drawer' : 'desktop')
-    apply()
-    drawer.addEventListener('change', apply)
-    return () => drawer.removeEventListener('change', apply)
-  }, [])
 
   useEffect(() => {
     setFlyout(null)
@@ -44,7 +50,7 @@ export function ServiceMenu({ pathname }: { pathname: string }) {
   }
 
   function showFlyout(companyId: string, themeId: string, anchor: HTMLElement) {
-    if (layout === 'drawer') return
+    if (layout !== 'desktop') return
     cancelClose()
     const rect = anchor.getBoundingClientRect()
     setFlyout({ companyId, themeId, top: rect.top, left: rect.right - 6 })
@@ -56,7 +62,7 @@ export function ServiceMenu({ pathname }: { pathname: string }) {
   }
 
   return (
-    <div className={`svc svc-${layout}`}>
+    <div className={layout ? `svc svc-${layout}` : 'svc'}>
       <p className="svc-intro">See everything we can help you with.</p>
       <p className="svc-legend">
         {serviceCompanies.map((company) => (

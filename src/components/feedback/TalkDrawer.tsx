@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { Icon } from '@/components/icons'
 import { submitServiceRequest } from '@/lib/admin/actions'
 import { DEFAULT_DIAL_ISO, DIAL_COUNTRIES } from '@/lib/phone/countries'
 import type { ServiceName } from '@/lib/requests/services'
 import { isServiceName, SERVICE_NAMES } from '@/lib/requests/services'
+import { useDialog } from '@/lib/use-dialog'
 import { useApp } from '@/state/AppState'
 import { useLibrary } from '@/state/Catalog'
 import type { MediaItem } from '@/data/types'
@@ -63,14 +64,7 @@ export function TalkDrawer() {
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const requestKeyRef = useRef('')
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !sending) closeDrawer()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [closeDrawer, sending])
+  const panelRef = useDialog<HTMLElement>(true, closeDrawer, sending)
 
   async function send() {
     if (sendingRef.current || sending) return
@@ -110,7 +104,7 @@ export function TalkDrawer() {
   return (
     <>
       <div className="backdrop" onClick={() => (sending ? undefined : closeDrawer())} />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label="Talk to Flow">
+      <aside ref={panelRef} className="drawer" role="dialog" aria-modal="true" aria-label="Talk to Flow" tabIndex={-1}>
         <div className="drawer-head">
           <div>
             <div className="eyebrow">Made by Flow</div>
