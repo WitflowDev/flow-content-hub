@@ -14,7 +14,7 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
           message="Something went wrong while loading this page. Try again in a moment."
         >
           <button className="btn primary" type="button" onClick={() => reset()}>
-            Tentar novamente
+            Try again
           </button>
         </StatusScreen>
       </body>

@@ -2,7 +2,50 @@ import type { MediaItem } from '@/data/types'
 
 type Notify = (message: string, type?: '' | 'success') => void
 
-export function downloadDriveFiles(items: readonly MediaItem[], notify?: Notify, archiveName?: string): void {
+export const DOWNLOAD_FAILED = 'The download could not be started.'
+
+export function downloadFailureMessage(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim()
+  if (!cleaned || cleaned.startsWith('<') || cleaned.length > 180) return DOWNLOAD_FAILED
+  return cleaned
+}
+
+export function filenameFromDisposition(header: string | null, fallback: string): string {
+  const value = header ?? ''
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(value)
+  if (encoded?.[1]) {
+    try {
+      const name = decodeURIComponent(encoded[1]).trim()
+      if (name) return name
+    } catch {
+      // Fall through to the plain filename or the caller fallback.
+    }
+  }
+  const plain = /filename="([^"]+)"/i.exec(value)
+  if (plain?.[1]?.trim()) return plain[1].trim()
+  const base = fallback.trim() || 'Flow_Content'
+  return base.toLowerCase().endsWith('.zip') ? base : `${base}.zip`
+}
+
+export async function saveResponseFile(
+  response: Response,
+  fallbackName: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    return { ok: false, message: downloadFailureMessage(text) }
+  }
+  const blob = await response.blob()
+  const name = filenameFromDisposition(response.headers.get('Content-Disposition'), fallbackName)
+  downloadBlob(blob, name)
+  return { ok: true }
+}
+
+export async function downloadDriveFiles(
+  items: readonly MediaItem[],
+  notify?: Notify,
+  archiveName?: string,
+): Promise<void> {
   const files = items.flatMap((item) => {
     const driveFileId = item.driveFileId
     if (typeof driveFileId !== 'string' || driveFileId.length === 0) return []
@@ -10,35 +53,27 @@ export function downloadDriveFiles(items: readonly MediaItem[], notify?: Notify,
   })
   if (files.length === 0) return
   if (files.length === 1) {
-    clickDownload(`/api/drive/files/${files[0].driveFileId}`, files[0].name)
+    const file = files[0]
+    if (!file) return
+    clickDownload(`/api/drive/files/${file.driveFileId}`, file.name)
     return
   }
 
-  // Native form POST streams the ZIP straight to disk with the browser's download bar (0 MB buffered in JS RAM).
-  notify?.('Starting ZIP download…', 'success')
-  const form = document.createElement('form')
-  form.method = 'POST'
-  form.action = '/api/drive/download-zip'
-  form.style.display = 'none'
-
   const label = archiveName || files[0]?.collection || 'Flow_Content'
-  const nameField = document.createElement('input')
-  nameField.type = 'hidden'
-  nameField.name = 'name'
-  nameField.value = label
-  form.appendChild(nameField)
-
-  for (const file of files) {
-    const idField = document.createElement('input')
-    idField.type = 'hidden'
-    idField.name = 'fileId'
-    idField.value = file.driveFileId
-    form.appendChild(idField)
+  try {
+    const response = await fetch('/api/drive/download-zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileIds: files.map((file) => file.driveFileId),
+        name: label,
+      }),
+    })
+    const saved = await saveResponseFile(response, label)
+    if (!saved.ok) notify?.(saved.message)
+  } catch {
+    notify?.(DOWNLOAD_FAILED)
   }
-
-  document.body.appendChild(form)
-  form.submit()
-  form.remove()
 }
 
 export function downloadNamedFile(href: string, name: string): void {

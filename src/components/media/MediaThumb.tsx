@@ -15,10 +15,12 @@ function withRetry(src: string, attempt: number): string {
 export function MediaThumb({ item, eager = false }: { item: MediaItem; eager?: boolean }) {
   const [attempt, setAttempt] = useState(0)
   const [scheduled, setScheduled] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     setAttempt(0)
     setScheduled(false)
+    setFailed(false)
   }, [item.src])
 
   useEffect(() => {
@@ -30,6 +32,8 @@ export function MediaThumb({ item, eager = false }: { item: MediaItem; eager?: b
     }, delay)
     return () => window.clearTimeout(timer)
   }, [scheduled, attempt])
+
+  if (failed) return null
 
   return (
     <img
@@ -43,7 +47,11 @@ export function MediaThumb({ item, eager = false }: { item: MediaItem; eager?: b
         markThumbLoaded(item.src)
       }}
       onError={() => {
-        if (attempt < MAX_RETRIES && !scheduled) setScheduled(true)
+        if (attempt < MAX_RETRIES && !scheduled) {
+          setScheduled(true)
+          return
+        }
+        if (!scheduled) setFailed(true)
       }}
     />
   )

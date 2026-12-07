@@ -4,11 +4,14 @@ import { useEffect, useState } from 'react'
 import { InstagramCarousel } from '@/components/collections/InstagramCarousel'
 import { Logo } from '@/components/shell/Logo'
 import type { MediaItem } from '@/data/types'
+import { DOWNLOAD_FAILED, saveResponseFile } from '@/lib/downloadDriveFiles'
 import type { SharedCollectionView, SharedFile } from '@/lib/share/types'
 
 export function ShareScreen({ token, collection }: { token: string; collection: SharedCollectionView }) {
   const [openId, setOpenId] = useState<string | null>(null)
   const [downloadError, setDownloadError] = useState('')
+  const [preparingDownload, setPreparingDownload] = useState(false)
+  const [videoFailed, setVideoFailed] = useState(false)
   const openIndex = collection.files.findIndex((file) => file.id === openId)
   const open = openIndex >= 0 ? collection.files[openIndex] : null
 
@@ -28,6 +31,21 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [open, openIndex, collection.files])
+
+  useEffect(() => {
+    setVideoFailed(false)
+  }, [open?.id])
+
+  async function onDownload(files: readonly SharedFile[], title?: string) {
+    if (preparingDownload || files.length === 0) return
+    setPreparingDownload(true)
+    setDownloadError('')
+    try {
+      await downloadFiles(token, files, title, setDownloadError)
+    } finally {
+      setPreparingDownload(false)
+    }
+  }
   const maps = collection.maps
     .map((map) => ({
       description: map.description,
@@ -55,10 +73,11 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
             <button
               type="button"
               className="btn primary"
-              disabled={collection.files.length === 0}
-              onClick={() => void downloadFiles(token, collection.files, collection.title, setDownloadError)}
+              disabled={collection.files.length === 0 || preparingDownload}
+              aria-busy={preparingDownload}
+              onClick={() => void onDownload(collection.files, collection.title)}
             >
-              Download collection
+              {preparingDownload ? 'Preparing…' : 'Download collection'}
             </button>
             {downloadError ? (
               <p className="demo-note" role="alert">
@@ -117,18 +136,28 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
               </button>
             </div>
             {open.type === 'Video' ? (
-              <video
-                key={open.id}
-                controls
-                playsInline
-                preload="metadata"
-                poster={fileUrl(token, open.id, 'thumbnail')}
-                src={fileUrl(token, open.id, 'stream')}
-              />
+              videoFailed ? (
+                <p className="share-note">Video preview unavailable</p>
+              ) : (
+                <video
+                  key={open.id}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  poster={fileUrl(token, open.id, 'thumbnail')}
+                  src={fileUrl(token, open.id, 'stream')}
+                  onError={() => setVideoFailed(true)}
+                />
+              )
             ) : (
               <img src={fileUrl(token, open.id, 'preview')} alt={open.title} />
             )}
             {open.description ? <p className="share-caption">{open.description}</p> : null}
+            {downloadError ? (
+              <p className="demo-note" role="alert">
+                {downloadError}
+              </p>
+            ) : null}
             <div className="share-viewer-actions">
               <button
                 type="button"
@@ -141,8 +170,14 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
               >
                 Previous
               </button>
-              <button type="button" className="btn primary" onClick={() => void downloadFiles(token, [open], undefined, setDownloadError)}>
-                Download
+              <button
+                type="button"
+                className="btn primary"
+                disabled={preparingDownload}
+                aria-busy={preparingDownload}
+                onClick={() => void onDownload([open])}
+              >
+                {preparingDownload ? 'Preparing…' : 'Download'}
               </button>
               <button
                 type="button"
@@ -198,22 +233,13 @@ async function downloadFiles(
   const filename = single ? single.fileName : `${(title || 'Shared_Collection').replace(/\s+/g, '_')}.zip`
   try {
     const response = await fetch(href)
-    if (!response.ok) {
-      const text = (await response.text()).trim()
-      setDownloadError(text || 'The download could not be started.')
+    const saved = await saveResponseFile(response, filename)
+    if (!saved.ok) {
+      setDownloadError(saved.message)
       return
     }
-    const blob = await response.blob()
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
     setDownloadError('')
   } catch {
-    setDownloadError('The download could not be started.')
+    setDownloadError(DOWNLOAD_FAILED)
   }
 }

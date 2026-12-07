@@ -7,11 +7,18 @@ const DELAYS_MS = [3000, 5000, 8000, 12000, 18000]
 const MAX_POLLS = 24
 
 export const LIBRARY_STILL_PREPARING = 'Your library is still preparing.'
+export const LIBRARY_SERVER_ERROR_LIMIT = 3
 
 export function libraryRefreshDecision(attempts: number, hidden: boolean): 'poll' | 'expired' | 'paused' {
   if (hidden) return 'paused'
   if (attempts >= MAX_POLLS) return 'expired'
   return 'poll'
+}
+
+export function nextLibraryServerErrors(consecutive: number, status: number): { consecutive: number; giveUp: boolean } {
+  if (status !== 500 && status !== 503) return { consecutive: 0, giveUp: false }
+  const next = consecutive + 1
+  return { consecutive: next, giveUp: next >= LIBRARY_SERVER_ERROR_LIMIT }
 }
 
 type StatusResponse = {
@@ -28,6 +35,7 @@ export function LibraryRefresh({ active, version = 0 }: { active: boolean; versi
   const abortRef = useRef<AbortController | null>(null)
   const timerRef = useRef<number | undefined>(undefined)
   const attemptsRef = useRef(0)
+  const serverErrorsRef = useRef(0)
   const mountedRef = useRef(true)
 
   const clearTimer = useCallback(() => {
@@ -56,7 +64,16 @@ export function LibraryRefresh({ active, version = 0 }: { active: boolean; versi
           cache: 'no-store',
           signal: controller.signal,
         })
-        if (!response.ok) return 'continue'
+        if (!response.ok) {
+          const noted = nextLibraryServerErrors(serverErrorsRef.current, response.status)
+          serverErrorsRef.current = noted.consecutive
+          if (noted.giveUp) {
+            setFailedError('Your library could not be prepared.')
+            return 'failed'
+          }
+          return 'continue'
+        }
+        serverErrorsRef.current = 0
         const data = (await response.json()) as StatusResponse
         if (!mountedRef.current) return 'done'
 
@@ -96,6 +113,7 @@ export function LibraryRefresh({ active, version = 0 }: { active: boolean; versi
     }
 
     attemptsRef.current = 0
+    serverErrorsRef.current = 0
     let stopped = false
 
     const scheduleNext = () => {
@@ -148,6 +166,7 @@ export function LibraryRefresh({ active, version = 0 }: { active: boolean; versi
     setRetrying(true)
     setFailedError('')
     attemptsRef.current = 0
+    serverErrorsRef.current = 0
     try {
       const outcome = await checkStatus(true)
       if (outcome === 'continue' && !document.hidden) {

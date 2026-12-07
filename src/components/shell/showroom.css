@@ -501,6 +501,7 @@
   color:var(--text);
   border-color:var(--line);
 }
+.theme-showroom .toggle.on i {background:var(--bg)}
 .theme-showroom .size-picker button.on {
   background:var(--flow);
   color:var(--on-accent);

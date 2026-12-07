@@ -185,8 +185,8 @@ export function TalkDrawer() {
             />
           </div>
         </div>
-        <button type="button" className="btn primary wide" disabled={sending} onClick={() => void send()}>
-          Send to Flow <Icon name="arrow" />
+        <button type="button" className="btn primary wide" disabled={sending} aria-busy={sending} onClick={() => void send()}>
+          {sending ? 'Sending…' : <>Send to Flow <Icon name="arrow" /></>}
         </button>
         <div className="drawer-note">No commitment. We’ll come back to you with the best next step.</div>
       </aside>

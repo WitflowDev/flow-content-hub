@@ -83,6 +83,7 @@ export function CollectionDetailScreen() {
   const [newestFirst, setNewestFirst] = useState(true)
   const [shareUrl, setShareUrl] = useState('')
   const [sharing, setSharing] = useState(false)
+  const [preparingZip, setPreparingZip] = useState(false)
   const [shareChoice, setShareChoice] = useState<ShareChoice>('7')
   const [customDays, setCustomDays] = useState('10')
   const slug = routeParam(params.slug)
@@ -198,10 +199,15 @@ export function CollectionDetailScreen() {
       <button
         type="button"
         className="btn primary"
-        disabled={items.length === 0}
-        onClick={() => downloadDriveFiles(items, toast, collection.title)}
+        disabled={items.length === 0 || preparingZip}
+        aria-busy={preparingZip}
+        onClick={() => {
+          if (preparingZip) return
+          setPreparingZip(true)
+          void downloadDriveFiles(items, toast, collection.title).finally(() => setPreparingZip(false))
+        }}
       >
-        <Icon name="download" /> Download collection
+        <Icon name="download" /> {preparingZip ? 'Preparing…' : 'Download collection'}
       </button>
     </div>
   )

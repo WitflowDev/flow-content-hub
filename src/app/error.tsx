@@ -10,7 +10,7 @@ export default function AppError({ reset }: { error: Error & { digest?: string }
       message="Something went wrong while loading this page. Try again in a moment."
     >
       <button className="btn primary" type="button" onClick={() => reset()}>
-        Tentar novamente
+        Try again
       </button>
     </StatusScreen>
   )

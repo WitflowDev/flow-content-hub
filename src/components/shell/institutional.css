@@ -436,7 +436,7 @@
 .theme-institutional .collection-detail-page .share-link,
 .theme-institutional .collection-detail-page .flow-tip {margin-left: 32px; margin-right: 32px}
 .theme-institutional .page-head {
-  margin: 28px 32px 8px;
+  margin: 28px 0 8px;
   padding: 28px 32px;
   background: var(--surface);
   color: var(--text);
@@ -517,8 +517,8 @@
   .theme-institutional {--sidebar: 0px}
   .theme-institutional .sidebar {width: 272px}
   .theme-institutional .topbar {padding: 0 16px}
-  .theme-institutional .civic-hero,
-  .theme-institutional .page-head {margin: 16px; padding: 20px}
+  .theme-institutional .civic-hero {margin: 16px; padding: 20px}
+  .theme-institutional .page-head {margin: 16px 0; padding: 20px}
   .theme-institutional .civic-hero {flex-direction: column; align-items: flex-start}
   .theme-institutional .home-page .day-offer,
   .theme-institutional .home-page .section,

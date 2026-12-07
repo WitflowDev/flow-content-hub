@@ -149,6 +149,7 @@ export function AssetScreen() {
   const [cropUrl, setCropUrl] = useState<string | null>(null)
   const [naturalRatio, setNaturalRatio] = useState<number | null>(null)
   const [preparing, setPreparing] = useState(false)
+  const [videoFailed, setVideoFailed] = useState(false)
   const previewSrc = item?.src.includes('/thumbnail') ? item.src.replace('/thumbnail', '/preview') : (item?.src ?? '')
   const customSelected = item?.customVariants?.find((variant) => variant.id === chosen) ?? null
   const frameCustom =
@@ -174,6 +175,7 @@ export function AssetScreen() {
 
   useEffect(() => {
     setChosen('')
+    setVideoFailed(false)
   }, [item?.id])
 
   useEffect(() => {
@@ -308,15 +310,20 @@ export function AssetScreen() {
           style={shaped && formatRatio ? { ['--frame-ratio' as string]: String(formatRatio) } : undefined}
         >
           {driveVideo ? (
-            <video
-              key={item.id}
-              controls
-              playsInline
-              preload="metadata"
-              poster={item.src}
-              src={streamPath(item.src, driveFileId)}
-              aria-label={item.title}
-            />
+            videoFailed ? (
+              <p className="share-note">Video preview unavailable</p>
+            ) : (
+              <video
+                key={item.id}
+                controls
+                playsInline
+                preload="metadata"
+                poster={item.src}
+                src={streamPath(item.src, driveFileId)}
+                aria-label={item.title}
+                onError={() => setVideoFailed(true)}
+              />
+            )
           ) : (
             <img
               src={shownSrc}

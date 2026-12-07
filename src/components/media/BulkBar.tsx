@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { Icon } from '@/components/icons'
 import { downloadDriveFiles } from '@/lib/downloadDriveFiles'
 import { useApp, useSelected, useSelectionActions } from '@/state/AppState'
@@ -10,14 +11,21 @@ export function BulkBar() {
   const { toast } = useApp()
   const { clearSelected } = useSelectionActions()
   const { getMedia } = useLibrary()
+  const [preparing, setPreparing] = useState(false)
   if (selected.size === 0) return null
 
-  function downloadSelected() {
+  async function downloadSelected() {
+    if (preparing) return
     const items = [...selected].flatMap((id) => {
       const item = getMedia(id)
       return item ? [item] : []
     })
-    downloadDriveFiles(items, toast, 'Flow_Content_Selection')
+    setPreparing(true)
+    try {
+      await downloadDriveFiles(items, toast, 'Flow_Content_Selection')
+    } finally {
+      setPreparing(false)
+    }
   }
 
   return (
@@ -25,8 +33,8 @@ export function BulkBar() {
       <span>
         <b>{selected.size}</b> selected
       </span>
-      <button type="button" className="btn soft" onClick={downloadSelected}>
-        <Icon name="download" /> Download
+      <button type="button" className="btn soft" disabled={preparing} aria-busy={preparing} onClick={() => void downloadSelected()}>
+        <Icon name="download" /> {preparing ? 'Preparing…' : 'Download'}
       </button>
       <button type="button" className="btn ghost" onClick={clearSelected}>
         Clear
