@@ -7,6 +7,7 @@ const TIME_ZONE = 'Europe/Lisbon'
 const DAY_START = { hours: 9, minutes: 0 }
 const DAY_END = { hours: 18, minutes: 0 }
 const FREE_BUSY_CHUNK_DAYS = 84
+const CALENDAR_MAX_ATTEMPTS = 4
 const LISBON_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
   timeZone: TIME_ZONE,
   hourCycle: 'h23',
@@ -19,6 +20,7 @@ const LISBON_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
 })
 
 type BusyInterval = { start: number; end: number }
+type CalendarFailure = 'auth' | 'rate-limit' | 'other'
 
 type FreeBusyResponse = {
   calendars?: Record<string, { busy?: Array<{ start?: string; end?: string }>; errors?: unknown[] }>
@@ -39,7 +41,6 @@ export async function busyContentDayKeys(fromKey: string, toKey: string): Promis
   const calendar = calendarId()
   if (!calendar) throw new Error('Google Calendar is not connected.')
 
-  const token = await calendarAccessToken()
   const chunks: Array<{ start: Date; end: Date }> = []
   const cursor = new Date(from)
   while (cursor <= to) {
@@ -52,7 +53,7 @@ export async function busyContentDayKeys(fromKey: string, toKey: string): Promis
   }
 
   const chunkIntervals = await Promise.all(
-    chunks.map((chunk) => freeBusyIntervals(token, calendar, dateKey(chunk.start), dateKey(chunk.end))),
+    chunks.map((chunk) => freeBusyIntervals(calendar, dateKey(chunk.start), dateKey(chunk.end))),
   )
 
   const blocked: string[] = []
@@ -70,15 +71,12 @@ export async function busyContentDayKeys(fromKey: string, toKey: string): Promis
   return blocked
 }
 
-async function freeBusyIntervals(token: string, calendar: string, fromKey: string, toKey: string): Promise<BusyInterval[]> {
+async function freeBusyIntervals(calendar: string, fromKey: string, toKey: string): Promise<BusyInterval[]> {
   const timeMin = new Date(lisbonInstant(fromKey, 0, 0))
   const timeMax = new Date(lisbonInstant(toKey, 23, 59) + 60_000)
-  const response = await fetch('https://www.googleapis.com/calendar/v3/freeBusy', {
+  const response = await calendarFetch('https://www.googleapis.com/calendar/v3/freeBusy', {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       timeMin: timeMin.toISOString(),
       timeMax: timeMax.toISOString(),
@@ -114,15 +112,11 @@ export async function getContentDayEvent(
   const calendar = calendarId()
   if (!calendar) throw new Error('Google Calendar is not connected.')
   const id = contentDayEventId(date)
-  const token = await calendarAccessToken()
-  const response = await fetch(
+  const response = await calendarFetch(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar)}/events/${encodeURIComponent(id)}`,
-    {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    },
+    { method: 'GET' },
   )
-  if (response.status === 404) return null
+  if (response.status === 404 || response.status === 410) return null
   if (!response.ok) throw new Error(await calendarError(response))
   const body = (await response.json()) as CalendarEventResponse
   if (!body.id || body.status === 'cancelled') return null
@@ -144,68 +138,17 @@ export async function createContentDayEvent(input: {
   const calendar = calendarId()
   if (!calendar) throw new Error('Google Calendar is not connected.')
   const id = contentDayEventId(input.date)
-  const token = await calendarAccessToken()
   const eventUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar)}/events`
-  const payload = {
-    id,
-    summary: `Content Day · ${input.company}`,
-    description: [
-      `The client is ${input.name}.`,
-      `The email is ${input.email}.`,
-      `The plan is ${input.plan}.`,
-      'The hours are 09:00 to 18:00.',
-    ].join('\n'),
-    start: { dateTime: `${input.date}T09:00:00`, timeZone: TIME_ZONE },
-    end: { dateTime: `${input.date}T18:00:00`, timeZone: TIME_ZONE },
-    extendedProperties: {
-      private: {
-        flowRequestId: input.requestId ?? '',
-        flowDate: input.date,
-      },
-    },
-  }
-
-  const response = await fetch(eventUrl, {
+  const payload = eventPayload(input, id)
+  const response = await calendarFetch(eventUrl, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
 
-  if (response.status === 409) {
-    const existingRes = await fetch(`${eventUrl}/${encodeURIComponent(id)}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    if (existingRes.ok) {
-      const existing = (await existingRes.json()) as CalendarEventResponse
-      if (existing.status !== 'cancelled') {
-        if (input.requestId && existing.extendedProperties?.private?.flowRequestId === input.requestId) {
-          return existing.id || id
-        }
-        throw new Error('That day is already taken on the calendar.')
-      }
-      const restoredRes = await fetch(`${eventUrl}/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      })
-      if (!restoredRes.ok) throw new Error(await calendarError(restoredRes))
-      const restored = (await restoredRes.json()) as CalendarEventResponse
-      return restored.id || id
-    }
-    throw new Error('That day is already taken on the calendar.')
-  }
-
+  if (response.status === 409) return replaceBurnedContentDayEvent(eventUrl, id, input, payload)
   if (!response.ok) throw new Error(await calendarError(response))
-  const created = (await response.json()) as CalendarEventResponse
-  if (!created.id) throw new Error('The Content Day could not be added to Google Calendar.')
-  return created.id
+  return readCreatedEventId(response)
 }
 
 export async function deleteContentDayEvent(eventId: string): Promise<'deleted' | 'not-found'> {
@@ -213,13 +156,9 @@ export async function deleteContentDayEvent(eventId: string): Promise<'deleted' 
   if (!calendar) throw new Error('Google Calendar is not connected.')
   const cleanId = eventId.trim()
   if (!cleanId) throw new Error('The Content Day event ID is missing.')
-  const token = await calendarAccessToken()
-  const response = await fetch(
+  const response = await calendarFetch(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar)}/events/${encodeURIComponent(cleanId)}`,
-    {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    },
+    { method: 'DELETE' },
   )
   if (response.status === 404 || response.status === 410) return 'not-found'
   if (response.status === 204 || response.ok) return 'deleted'
@@ -256,6 +195,114 @@ function lisbonOffset(instant: number): number {
   return zoned - instant
 }
 
+type ContentDayEventInput = {
+  requestId?: string
+  date: string
+  company: string
+  name: string
+  email: string
+  plan: string
+}
+
+function eventPayload(input: ContentDayEventInput, id?: string): Record<string, unknown> {
+  return {
+    ...(id ? { id } : {}),
+    summary: `Content Day · ${input.company}`,
+    description: [
+      `The client is ${input.name}.`,
+      `The email is ${input.email}.`,
+      `The plan is ${input.plan}.`,
+      'The hours are 09:00 to 18:00.',
+    ].join('\n'),
+    start: { dateTime: `${input.date}T09:00:00`, timeZone: TIME_ZONE },
+    end: { dateTime: `${input.date}T18:00:00`, timeZone: TIME_ZONE },
+    extendedProperties: {
+      private: {
+        flowRequestId: input.requestId ?? '',
+        flowDate: input.date,
+      },
+    },
+  }
+}
+
+async function replaceBurnedContentDayEvent(
+  eventUrl: string,
+  id: string,
+  input: ContentDayEventInput,
+  payload: Record<string, unknown>,
+): Promise<string> {
+  const existingRes = await calendarFetch(`${eventUrl}/${encodeURIComponent(id)}`, { method: 'GET' })
+  if (existingRes.status === 404 || existingRes.status === 410) {
+    return insertContentDayEvent(eventUrl, eventPayload(input))
+  }
+  if (!existingRes.ok) throw new Error(await calendarError(existingRes))
+  const existing = (await existingRes.json()) as CalendarEventResponse
+  if (existing.status !== 'cancelled') {
+    if (input.requestId && existing.extendedProperties?.private?.flowRequestId === input.requestId) {
+      return existing.id || id
+    }
+    throw new Error('That day is already taken on the calendar.')
+  }
+  const restoredRes = await calendarFetch(`${eventUrl}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (restoredRes.ok) {
+    const restored = (await restoredRes.json()) as CalendarEventResponse
+    return restored.id || id
+  }
+  if (restoredRes.status === 400 || restoredRes.status === 404 || restoredRes.status === 409 || restoredRes.status === 410) {
+    return insertContentDayEvent(eventUrl, eventPayload(input))
+  }
+  throw new Error(await calendarError(restoredRes))
+}
+
+async function insertContentDayEvent(eventUrl: string, payload: Record<string, unknown>): Promise<string> {
+  const response = await calendarFetch(eventUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) throw new Error(await calendarError(response))
+  return readCreatedEventId(response)
+}
+
+async function readCreatedEventId(response: Response): Promise<string> {
+  const created = (await response.json()) as CalendarEventResponse
+  if (!created.id) throw new Error('The Content Day could not be added to Google Calendar.')
+  return created.id
+}
+
+async function calendarFetch(url: string, init: { method?: string; headers?: HeadersInit; body?: string }): Promise<Response> {
+  for (let attempt = 1; attempt <= CALENDAR_MAX_ATTEMPTS; attempt += 1) {
+    const token = await calendarAccessToken()
+    const headers = new Headers(init.headers)
+    headers.set('Authorization', `Bearer ${token}`)
+    const response = await fetch(url, { method: init.method, headers, body: init.body })
+    if (response.ok || response.status === 404 || response.status === 409 || response.status === 410) return response
+    const failure = await classifyCalendarFailure(response)
+    if (failure === 'rate-limit' && attempt < CALENDAR_MAX_ATTEMPTS) {
+      await response.body?.cancel().catch(() => undefined)
+      await delay(calendarRetryDelayMs(attempt))
+      continue
+    }
+    return response
+  }
+  throw new Error('Google Calendar could not be updated.')
+}
+
+function calendarRetryDelayMs(attempt: number): number {
+  const base = Math.min(2000, 200 * 2 ** (attempt - 1))
+  return base + Math.floor(Math.random() * 100)
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
 async function calendarAccessToken(): Promise<string> {
   try {
     const access = await calendarClient().getAccessToken()
@@ -263,6 +310,7 @@ async function calendarAccessToken(): Promise<string> {
     return access.token
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
+    if (/invalid_grant/i.test(message)) cachedClient = undefined
     if (/insufficient|scope|unauthorized|invalid_grant/i.test(message)) {
       throw new Error('Google Calendar needs a refresh token with calendar access.')
     }
@@ -283,6 +331,51 @@ function calendarClient(): OAuth2Client {
 }
 
 async function calendarError(response: Response): Promise<string> {
-  if (response.status === 403 || response.status === 401) return 'Google Calendar needs a refresh token with calendar access.'
-  return 'Google Calendar could not be updated.'
+  return calendarErrorMessage(await classifyCalendarFailure(response))
+}
+
+async function classifyCalendarFailure(response: Response): Promise<CalendarFailure> {
+  if (response.status === 429) return 'rate-limit'
+  let message = ''
+  let reasons: string[] = []
+  try {
+    const body = (await response.clone().json()) as {
+      error?: { message?: string; errors?: Array<{ reason?: string }> }
+    }
+    message = body.error?.message ?? ''
+    reasons = (body.error?.errors ?? []).map((item) => item.reason ?? '').filter(Boolean)
+  } catch {
+    message = ''
+  }
+  if (/invalid_grant/i.test(message)) cachedClient = undefined
+  if (
+    reasons.some((reason) => reason === 'userRateLimitExceeded' || reason === 'rateLimitExceeded') ||
+    /userRateLimitExceeded|rateLimitExceeded/i.test(message)
+  ) {
+    return 'rate-limit'
+  }
+  if (
+    response.status === 401 ||
+    /invalid_grant|insufficientPermissions/i.test(message) ||
+    reasons.includes('insufficientPermissions')
+  ) {
+    return 'auth'
+  }
+  if (response.status === 403) return 'auth'
+  return 'other'
+}
+
+function calendarErrorMessage(failure: CalendarFailure): string {
+  switch (failure) {
+    case 'auth':
+      return 'Google Calendar needs a refresh token with calendar access.'
+    case 'rate-limit':
+      return 'Google Calendar is temporarily busy. Try again in a moment.'
+    case 'other':
+      return 'Google Calendar could not be updated.'
+    default: {
+      const unexpected: never = failure
+      return unexpected
+    }
+  }
 }

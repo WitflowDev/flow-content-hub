@@ -5,27 +5,43 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Zip, ZipPassThrough } from 'fflate'
 import { downloadClientFile } from '@/lib/drive/client'
+import { JobYield, type JobPace } from '@/lib/jobs/pace'
 
 const MAX_ZIP_BYTES = 200 * 1024 * 1024
 
-export async function buildCollectionZip(jobId: string, folderId: string, fileIds: readonly string[]): Promise<string> {
+export function collectionZipFileName(jobId: string, leaseToken: string): string {
+  const safeToken = leaseToken.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64)
+  return safeToken ? `${jobId}-${safeToken}.zip` : `${jobId}.zip`
+}
+
+export async function buildCollectionZip(
+  jobId: string,
+  folderId: string,
+  fileIds: readonly string[],
+  options?: { leaseToken?: string; pace?: JobPace },
+): Promise<string> {
   let used = 0
   const entries: { name: string; bytes: Uint8Array }[] = []
   const names = new Set<string>()
   for (const fileId of fileIds) {
+    if (options?.pace && !(await options.pace.beat())) throw new JobYield()
     const file = await downloadClientFile(folderId, fileId)
     const bytes = new Uint8Array(await new Response(file.body).arrayBuffer())
     used += bytes.byteLength
     if (used > MAX_ZIP_BYTES) throw new Error('That collection is too large to pack.')
     entries.push({ name: uniqueName(file.name, fileId, names), bytes })
   }
-  return buildZip(jobId, entries)
+  return buildZip(jobId, entries, collectionZipFileName(jobId, options?.leaseToken ?? ''))
 }
 
-export async function buildZip(jobId: string, entries: readonly { name: string; bytes: Uint8Array }[]): Promise<string> {
+export async function buildZip(
+  jobId: string,
+  entries: readonly { name: string; bytes: Uint8Array }[],
+  fileName = `${jobId}.zip`,
+): Promise<string> {
   const directory = join(tmpdir(), 'flow-zips')
   await mkdir(directory, { recursive: true })
-  const filePath = join(directory, `${jobId}.zip`)
+  const filePath = join(directory, fileName)
   const output = createWriteStream(filePath)
   const zip = new Zip()
   const finished = new Promise<void>((resolve, reject) => {

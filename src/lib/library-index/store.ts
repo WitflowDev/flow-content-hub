@@ -115,10 +115,26 @@ function parseGenerationTimestamp(docId: string): number {
   return Number.isFinite(ts) ? ts : 0
 }
 
+export type LibraryAdminCollection = {
+  id: string
+  title: string
+  count: number
+  published: boolean
+  coverFileId: string
+  coverVideo: boolean
+  description: string
+  tags: string[]
+}
+
+export type LibraryAdminBoard = {
+  publishedAssets: number
+  collections: LibraryAdminCollection[]
+}
+
 export async function writeLibraryIndex(
   folderId: string,
   snapshot: LibrarySnapshot,
-  options?: { now?: number },
+  options?: { now?: number; adminBoard?: LibraryAdminBoard },
 ): Promise<{ version: number; generation: string }> {
   const now = options?.now ?? Date.now()
   const parts = splitUtf8Payload(JSON.stringify(snapshot))
@@ -177,6 +193,7 @@ export async function writeLibraryIndex(
         version: nextVersion,
         previousGeneration: prevGeneration,
         retainedGenerations: keptRetained,
+        ...(options?.adminBoard ? { adminBoard: options.adminBoard } : {}),
       },
       { merge: true },
     )
@@ -208,9 +225,33 @@ export async function writeLibraryIndex(
   return { version: committed.version, generation }
 }
 
+function readAdminBoard(value: unknown): LibraryAdminBoard | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (typeof record.publishedAssets !== 'number' || !Number.isFinite(record.publishedAssets)) return null
+  if (!Array.isArray(record.collections)) return null
+  const collections: LibraryAdminCollection[] = []
+  for (const entry of record.collections) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as Record<string, unknown>
+    if (typeof row.id !== 'string' || !row.id || typeof row.title !== 'string') continue
+    collections.push({
+      id: row.id,
+      title: row.title,
+      count: typeof row.count === 'number' && Number.isFinite(row.count) ? row.count : 0,
+      published: row.published !== false,
+      coverFileId: typeof row.coverFileId === 'string' ? row.coverFileId : '',
+      coverVideo: row.coverVideo === true,
+      description: typeof row.description === 'string' ? row.description : '',
+      tags: Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 12) : [],
+    })
+  }
+  return { publishedAssets: record.publishedAssets, collections }
+}
+
 export async function readLibraryIndexMeta(
   folderId: string,
-): Promise<{ syncedAt: number; chunks: number; version: number } | null> {
+): Promise<{ syncedAt: number; chunks: number; version: number; board: LibraryAdminBoard | null } | null> {
   const index = await adminDb().collection('libraryIndex').doc(folderId).get()
   if (!index.exists) return null
   const chunks = index.get('chunks')
@@ -221,6 +262,7 @@ export async function readLibraryIndexMeta(
     syncedAt,
     chunks,
     version: typeof version === 'number' && Number.isFinite(version) ? version : 0,
+    board: readAdminBoard(index.get('adminBoard')),
   }
 }
 

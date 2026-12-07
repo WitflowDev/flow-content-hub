@@ -7,7 +7,8 @@ import { ensureUserProfile } from '@/lib/firebase/profile'
 import { getFastSessionUser } from '@/lib/firebase/session'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob, readJob } from '@/lib/jobs/queue'
-import { readLibraryIndex, readLibraryIndexMeta, writeLibraryIndex } from '@/lib/library-index/store'
+import type { JobPace } from '@/lib/jobs/pace'
+import { readLibraryIndex, readLibraryIndexMeta, writeLibraryIndex, type LibraryAdminBoard } from '@/lib/library-index/store'
 import { recordMetric } from '@/lib/observe'
 import { embargoActive } from '@/lib/press'
 import { readPreviewTarget } from '@/lib/preview'
@@ -240,9 +241,53 @@ export async function loadAssetDetailLibrary(account: ViewedAccount, assetId: st
   }
 }
 
-export async function syncLibraryFolder(folderId: string): Promise<void> {
-  const snapshot = await buildSnapshot(folderId, true)
-  await writeLibraryIndex(folderId, snapshot)
+export function buildLibraryAdminBoard(snapshot: LibrarySnapshot): LibraryAdminBoard {
+  const draftIds = new Set<string>()
+  const draftTitles = new Set<string>()
+  for (const col of snapshot.collections) {
+    if (col.published === false) {
+      draftIds.add(col.slug)
+      draftTitles.add(col.title)
+    }
+  }
+  let publishedAssets = 0
+  for (const item of snapshot.items) {
+    const isDraft =
+      item.collectionId !== undefined
+        ? item.collectionId !== '' && draftIds.has(item.collectionId)
+        : item.collection !== '' && draftTitles.has(item.collection)
+    if (!isDraft) publishedAssets += 1
+  }
+  const itemById = new Map(snapshot.items.map((item) => [item.id, item]))
+  const collections = snapshot.collections.slice(0, 200).map((col) => {
+    const chosenId = col.cover[0] ?? col.ids[0] ?? ''
+    const coverItem = itemById.get(chosenId)
+    const fromItem = coverItem?.driveFileId
+    const coverFileId =
+      typeof fromItem === 'string' && fromItem
+        ? fromItem
+        : chosenId.startsWith('drive-')
+          ? chosenId.slice('drive-'.length)
+          : ''
+    return {
+      id: col.slug,
+      title: col.title.slice(0, 180),
+      count: col.count,
+      published: col.published !== false,
+      coverFileId,
+      coverVideo: coverItem?.type === 'Video',
+      description: (col.description ?? '').slice(0, 500),
+      tags: (col.tags ?? []).filter((tag) => typeof tag === 'string').slice(0, 12),
+    }
+  })
+  return { publishedAssets, collections }
+}
+
+export async function syncLibraryFolder(folderId: string, pace?: JobPace): Promise<{ completed: boolean }> {
+  const snapshot = await buildSnapshot(folderId, true, pace)
+  if (!snapshot) return { completed: false }
+  await writeLibraryIndex(folderId, snapshot, { adminBoard: buildLibraryAdminBoard(snapshot) })
+  return { completed: true }
 }
 
 function scheduleDrain(jobId: string): void {
@@ -490,9 +535,12 @@ function projectSnapshot(snapshot: LibrarySnapshot, includeDrafts: boolean): {
   }
 }
 
-async function buildSnapshot(folderId: string, includeDrafts: boolean): Promise<LibrarySnapshot> {
+async function buildSnapshot(folderId: string, includeDrafts: boolean, pace?: JobPace): Promise<LibrarySnapshot | null> {
+  if (pace && !(await pace.beat())) return null
   const listed = await listClientFolder(folderId)
+  if (pace && !(await pace.beat())) return null
   const records = await readCollectionRecords(listed.collections.map((entry) => entry.id))
+  if (pace && !(await pace.beat())) return null
   const hidden = includeDrafts
     ? new Set<string>()
     : new Set([...records].filter(([, record]) => !record.published).map(([id]) => id))

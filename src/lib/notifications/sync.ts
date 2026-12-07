@@ -6,6 +6,8 @@ import type { AccountNotice } from '@/lib/notifications/types'
 
 const NEW_FILE_LIMIT = 25
 const NOTICE_LIST_LIMIT = 50
+const NOTICE_LOOKUP_LIMIT = 400
+const NOTICE_LOOKUP_BATCH = 100
 
 export async function syncAccountNotices(
   userId: string,
@@ -18,13 +20,20 @@ export async function syncAccountNotices(
   if (!userId) return
   const db = adminDb()
   const notices = db.collection('users').doc(userId).collection('notifications')
-  const existing = await notices.select().get()
-  const ids = new Set(existing.docs.map((item) => item.id))
+  const folderNoticeId = input.hasFolder ? 'folder-ready' : 'folder-missing'
+  const fileIds = input.fileIds.slice(0, NOTICE_LOOKUP_LIMIT)
+  const refs = [notices.doc(folderNoticeId), ...fileIds.map((fileId) => notices.doc(`file:${fileId}`))]
+  const ids = new Set<string>()
+  for (let start = 0; start < refs.length; start += NOTICE_LOOKUP_BATCH) {
+    const snaps = await db.getAll(...refs.slice(start, start + NOTICE_LOOKUP_BATCH))
+    for (const snap of snaps) {
+      if (snap.exists) ids.add(snap.id)
+    }
+  }
 
   const batch = db.batch()
   let writes = 0
 
-  const folderNoticeId = input.hasFolder ? 'folder-ready' : 'folder-missing'
   if (!ids.has(folderNoticeId)) {
     batch.set(notices.doc(folderNoticeId), {
       kind: 'library',
@@ -39,7 +48,7 @@ export async function syncAccountNotices(
   }
 
   if (input.hasFolder) {
-    const missing = input.fileIds.filter((fileId) => !ids.has(`file:${fileId}`)).slice(0, NEW_FILE_LIMIT)
+    const missing = fileIds.filter((fileId) => !ids.has(`file:${fileId}`)).slice(0, NEW_FILE_LIMIT)
     for (const fileId of missing) {
       batch.set(notices.doc(`file:${fileId}`), {
         kind: 'content',

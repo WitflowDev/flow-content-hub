@@ -15,8 +15,7 @@ import { companyFolderName, renameOwnedItem, trashOwnedItem } from '@/lib/drive/
 import {
   appendCollectionMaps,
   deleteCollectionState,
-  dropCollectionCover,
-  dropFilesFromMaps,
+  dropRemovedFiles,
   readCollectionRecords,
   writeCollectionCover,
   writeCollectionMaps,
@@ -199,8 +198,7 @@ export async function deleteAdminPost(input: {
   try {
     const extras = await linkedVariantIds([file.id])
     await trashCollectionFiles([file.id, ...extras].map((id) => ({ id })))
-    await dropFilesFromMaps(located.folder.id, [file.id])
-    await dropCollectionCover(located.folder.id, [file.id])
+    await dropRemovedFiles(located.folder.id, [file.id])
   } catch (error) {
     return { ok: false, message: publicMessage(error, 'The post could not be deleted.') }
   }
@@ -230,8 +228,7 @@ export async function deleteAdminPosts(input: {
   try {
     const extras = await linkedVariantIds(visibleIds)
     await trashCollectionFiles([...new Set([...visibleIds, ...extras])].map((id) => ({ id })))
-    await dropFilesFromMaps(located.folder.id, visibleIds)
-    await dropCollectionCover(located.folder.id, visibleIds)
+    await dropRemovedFiles(located.folder.id, visibleIds)
   } catch (error) {
     return { ok: false, message: publicMessage(error, 'The files could not be deleted.') }
   }

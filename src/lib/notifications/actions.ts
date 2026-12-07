@@ -18,28 +18,15 @@ export async function markNotificationsRead(): Promise<{ ok: true } | { ok: fals
   if (!user) return { ok: false, message: 'Sign in again to update notifications.' }
   if (await readPreviewTarget()) return { ok: false, message: 'Notifications cannot be changed while previewing.' }
   const db = adminDb()
-  const snap = await db
-    .collection('users')
-    .doc(user.uid)
-    .collection('notifications')
-    .where('readAt', '==', null)
-    .select()
-    .get()
-  if (snap.empty) return { ok: true }
-
-  let batch = db.batch()
-  let pending = 0
-  for (const item of snap.docs) {
-    batch.update(item.ref, { readAt: FieldValue.serverTimestamp() })
-    pending += 1
-    if (pending === BATCH_LIMIT) {
-      await batch.commit()
-      batch = db.batch()
-      pending = 0
-    }
+  const notices = db.collection('users').doc(user.uid).collection('notifications')
+  for (;;) {
+    const snap = await notices.where('readAt', '==', null).select().limit(BATCH_LIMIT).get()
+    if (snap.empty) return { ok: true }
+    const batch = db.batch()
+    for (const item of snap.docs) batch.update(item.ref, { readAt: FieldValue.serverTimestamp() })
+    await batch.commit()
+    if (snap.size < BATCH_LIMIT) return { ok: true }
   }
-  if (pending > 0) await batch.commit()
-  return { ok: true }
 }
 
 export async function sendPromotion(input: { title: string; message: string; audience: string }): Promise<PromotionResult> {

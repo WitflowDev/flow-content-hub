@@ -12,10 +12,11 @@ import {
 } from '@/lib/calendar/content-day'
 import { canRequestContentDay, contentDayPlans, firstContentDay, parseDateKey } from '@/lib/content-day'
 import {
+  beginContentDayCancellation,
   cancelConfirmedContentDayRecord,
   claimContentDayForConfirm,
   markContentDayConfirmed,
-  readConfirmedContentDay,
+  readContentDayForCancel,
   rejectContentDayRequest,
   releaseContentDayClaim,
 } from '@/lib/content-day-requests'
@@ -120,12 +121,25 @@ export async function rejectContentDay(input: { id: string }): Promise<Result> {
 export async function deleteContentDay(input: { id: string }): Promise<Result> {
   const admin = await requireAdmin()
   if (!admin) return { ok: false, message: 'Only an admin can delete a Content Day.' }
-  const row = await readConfirmedContentDay(input.id)
+  const row = await readContentDayForCancel(input.id)
   if (!row) {
     return { ok: false, message: 'That confirmed Content Day was not found.' }
   }
   const eventId = row.eventId || contentDayEventId(row.date)
-  if (contentDayCalendarConfigured()) {
+  const calendarReady = contentDayCalendarConfigured()
+  if (!calendarReady && row.eventId) {
+    return { ok: false, message: 'Google Calendar is not connected yet.' }
+  }
+  if (row.status === 'confirmed') {
+    try {
+      await beginContentDayCancellation(row.id, row.date)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (message.length > 0 && message.length <= 180) return { ok: false, message }
+      return { ok: false, message: 'The Content Day could not be removed.' }
+    }
+  }
+  if (calendarReady) {
     try {
       await deleteContentDayEvent(eventId)
     } catch (error) {
@@ -133,8 +147,6 @@ export async function deleteContentDay(input: { id: string }): Promise<Result> {
       if (message.length > 0 && message.length <= 180) return { ok: false, message }
       return { ok: false, message: 'The Content Day could not be removed from Google Calendar.' }
     }
-  } else if (row.eventId) {
-    return { ok: false, message: 'Google Calendar is not connected yet.' }
   }
 
   await cancelConfirmedContentDayRecord(row.id, row.date)

@@ -25,32 +25,72 @@ function createInMemoryFirestore(initial: Record<string, DocData>) {
   const store = new Map<string, DocData>(Object.entries(initial))
   let txChain = Promise.resolve()
 
-  const makeSnap = (id: string, data: DocData | undefined) => ({
+  const makeSnap = (id: string, data: DocData | undefined, path = '') => ({
     id,
     exists: data !== undefined,
     data: () => (data ? { ...data } : undefined),
     get: (field: string) => (data ? data[field] : undefined),
+    ref: path ? makeRef(path) : undefined,
   })
+
+  function queryApi(name: string, field: string | undefined, value: unknown, cap = Number.POSITIVE_INFINITY) {
+    const get = async () => {
+      const docs = [...store.entries()]
+        .filter(([key, val]) => {
+          if (!key.startsWith(`${name}/`)) return false
+          const rest = key.slice(name.length + 1)
+          if (!rest || rest.includes('/')) return false
+          if (field === undefined) return true
+          return val[field] === value
+        })
+        .slice(0, cap)
+        .map(([key, val]) => makeSnap(key.split('/').pop() ?? '', val, key))
+      return { empty: docs.length === 0, size: docs.length, docs }
+    }
+    return {
+      ...(field === undefined ? {} : { _query: { name, field, value } }),
+      limit: (count: number) => queryApi(name, field, value, count),
+      get,
+    }
+  }
+
+  function collectionApi(name: string) {
+    return {
+      doc: (id: string) => makeRef(`${name}/${id}`),
+      where: (field: string, _op: string, value: unknown) => queryApi(name, field, value),
+      limit: (count: number) => queryApi(name, undefined, undefined, count),
+    }
+  }
 
   const makeRef = (path: string) => {
     const id = path.split('/').pop() ?? ''
     return {
       id,
       path,
-      get: async () => makeSnap(id, store.get(path)),
+      get: async () => makeSnap(id, store.get(path), path),
       set: async (data: DocData) => {
         store.set(path, { ...store.get(path), ...data })
       },
+      delete: async () => {
+        store.delete(path)
+      },
+      collection: (sub: string) => collectionApi(`${path}/${sub}`),
     }
   }
 
   const db = {
-    collection: (name: string) => ({
-      doc: (id: string) => makeRef(`${name}/${id}`),
-      where: (field: string, _op: string, value: unknown) => ({
-        _query: { name, field, value },
-      }),
-    }),
+    collection: (name: string) => collectionApi(name),
+    batch: () => {
+      const ops: Array<() => void> = []
+      return {
+        delete: (ref: { path: string }) => {
+          ops.push(() => store.delete(ref.path))
+        },
+        commit: async () => {
+          for (const op of ops) op()
+        },
+      }
+    },
     runTransaction: async <T>(fn: (tx: {
       get: (target: { path?: string; _query?: { name: string; field: string; value: unknown } }) => Promise<unknown>
       set: (ref: { path: string }, data: DocData, opts?: { merge?: boolean }) => void
@@ -62,7 +102,7 @@ function createInMemoryFirestore(initial: Record<string, DocData>) {
           get: async (target: { path?: string; _query?: { name: string; field: string; value: unknown } }) => {
             if (target.path) {
               const id = target.path.split('/').pop() ?? ''
-              return makeSnap(id, store.get(target.path))
+              return makeSnap(id, store.get(target.path), target.path)
             }
             const q = target._query!
             const docs = [...store.entries()]
@@ -224,5 +264,85 @@ test('updateAdminUser rejects auth/user-not-found instead of reporting false suc
     themeColors: TEST_THEME_COLORS,
   })
   expect(result).toEqual({ ok: false, message: 'That account was not found in authentication.' })
+  expect(trashOwnedItem).not.toHaveBeenCalled()
+})
+
+test('updateAdminUser restores adminCount when Firebase Auth update fails', async () => {
+  const { db, store } = createInMemoryFirestore({
+    [`users/${ADMIN_1}`]: { email: 'admin1@example.com', role: 'admin', name: 'A1', companyName: '' },
+    [`users/${ADMIN_2}`]: {
+      email: 'admin2@example.com',
+      role: 'admin',
+      name: 'A2',
+      companyName: 'Client Co',
+      driveFolderId: 'folder1234567890',
+    },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+  vi.mocked(adminAuth).mockReturnValue({
+    getUser: vi.fn().mockResolvedValue({ uid: ADMIN_2 }),
+    updateUser: vi.fn().mockRejectedValue(new Error('auth down')),
+  } as unknown as ReturnType<typeof adminAuth>)
+
+  const result = await updateAdminUser({
+    id: ADMIN_2,
+    name: 'A2',
+    email: 'admin2@example.com',
+    companyName: 'Client Co',
+    role: 'client',
+    password: '',
+    interfaceTheme: 'studio',
+    flowLogo: 'black',
+    themeColors: TEST_THEME_COLORS,
+  })
+  expect(result.ok).toBe(false)
+  expect(store.get(`users/${ADMIN_2}`)?.role).toBe('admin')
+  expect(store.get('system/admin_guard')?.adminCount).toBe(2)
+})
+
+test('deleteAdminUser removes related Firestore data and does not trash the Drive folder', async () => {
+  const client = 'clientUser11111'
+  const { db, store } = createInMemoryFirestore({
+    [`users/${ADMIN_1}`]: { email: 'admin1@example.com', role: 'admin', name: 'A1', companyName: '' },
+    [`users/${client}`]: {
+      email: 'client@example.com',
+      role: 'client',
+      name: 'Client',
+      companyName: 'Client Co',
+      driveFolderId: 'folder1234567890',
+    },
+    [`users/${client}/notifications/n1`]: { title: 'Hi' },
+    [`users/${client}/drive_downloads/d1`]: { fileId: 'file1' },
+    'requests/req1': { userId: client },
+    'contentDayRequests/day1': { accountId: client, date: '2027-06-01' },
+    'contentDayReservations/2027-06-01': { requestId: 'day1', status: 'confirmed' },
+    'contentDayReservations/2027-06-02': { requestId: 'other', status: 'confirmed' },
+    'collections/col1': { profileId: client, shareToken: 'sharetoken123' },
+    'shares/sharetoken123': { folderId: 'col1' },
+    'assets/file1': { profileId: client },
+    'libraryIndex/folder1234567890': { chunks: 1 },
+    'libraryIndex/folder1234567890/parts/p0': { json: '{}' },
+    'libraryIndex/folder1234567890/thumbs/file1': { skipped: true },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+  vi.mocked(adminAuth).mockReturnValue({
+    deleteUser: vi.fn().mockResolvedValue(undefined),
+  } as unknown as ReturnType<typeof adminAuth>)
+
+  const result = await deleteAdminUser(client)
+  expect(result).toEqual({ ok: true })
+  expect(store.has(`users/${client}`)).toBe(false)
+  expect(store.has(`users/${client}/notifications/n1`)).toBe(false)
+  expect(store.has(`users/${client}/drive_downloads/d1`)).toBe(false)
+  expect(store.has('requests/req1')).toBe(false)
+  expect(store.has('contentDayRequests/day1')).toBe(false)
+  expect(store.has('contentDayReservations/2027-06-01')).toBe(false)
+  expect(store.has('contentDayReservations/2027-06-02')).toBe(true)
+  expect(store.has('collections/col1')).toBe(false)
+  expect(store.has('shares/sharetoken123')).toBe(false)
+  expect(store.has('assets/file1')).toBe(false)
+  expect(store.has('libraryIndex/folder1234567890')).toBe(false)
+  expect(store.has('libraryIndex/folder1234567890/parts/p0')).toBe(false)
+  expect(store.has('libraryIndex/folder1234567890/thumbs/file1')).toBe(false)
   expect(trashOwnedItem).not.toHaveBeenCalled()
 })

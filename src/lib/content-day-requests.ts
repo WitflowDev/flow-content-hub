@@ -14,6 +14,7 @@ const COLLECTION = 'contentDayRequests'
 const RESERVATIONS = 'contentDayReservations'
 const DOC_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 const CONFIRM_LEASE_MS = 60_000
+const LIST_LIMIT = 200
 
 export type ClaimContentDayResult =
   | { status: 'claimed'; request: ContentDayRequest; claimToken: string; recovered: boolean }
@@ -31,13 +32,10 @@ export async function saveContentDayRequest(input: {
 }): Promise<ContentDayRequest> {
   const db = adminDb()
   return db.runTransaction(async (tx) => {
-    const query = db
-      .collection(COLLECTION)
-      .where('accountId', '==', input.accountId)
-      .where('status', '==', 'requested')
-      .limit(1)
+    const query = db.collection(COLLECTION).where('accountId', '==', input.accountId).limit(LIST_LIMIT)
     const existing = await tx.get(query)
-    const ref = existing.docs[0]?.ref ?? db.collection(COLLECTION).doc()
+    const open = existing.docs.find((doc) => text(doc.get('status')) === 'requested')
+    const ref = open?.ref ?? db.collection(COLLECTION).doc()
     tx.set(ref, {
       accountId: input.accountId,
       name: input.name,
@@ -68,7 +66,7 @@ export async function listRequestedContentDays(): Promise<ContentDayRequest[]> {
   const snap = await adminDb()
     .collection(COLLECTION)
     .where('status', 'in', ['requested', 'confirming'])
-    .limit(50)
+    .limit(LIST_LIMIT)
     .get()
   return snap.docs
     .flatMap((item) => {
@@ -84,7 +82,7 @@ export async function listAccountContentDays(accountId: string): Promise<Content
   const snap = await adminDb()
     .collection(COLLECTION)
     .where('accountId', '==', cleanId)
-    .limit(20)
+    .limit(LIST_LIMIT)
     .get()
   return snap.docs
     .flatMap((item) => {
@@ -97,8 +95,8 @@ export async function listAccountContentDays(accountId: string): Promise<Content
 export async function listConfirmedContentDays(): Promise<ContentDayRequest[]> {
   const snap = await adminDb()
     .collection(COLLECTION)
-    .where('status', '==', 'confirmed')
-    .limit(50)
+    .where('status', 'in', ['confirmed', 'cancelling'])
+    .limit(LIST_LIMIT)
     .get()
   return snap.docs
     .flatMap((item) => {
@@ -116,7 +114,16 @@ export async function rejectContentDayRequest(id: string): Promise<'rejected' | 
     const snap = await tx.get(ref)
     if (!snap.exists) return 'not-open'
     const row = readRequest(snap.id, (snap.data() ?? {}) as Record<string, unknown>)
-    if (!row || row.status !== 'requested') return 'not-open'
+    if (!row || (row.status !== 'requested' && row.status !== 'confirming')) return 'not-open'
+    if (row.status === 'confirming') {
+      const started = numberField(snap.get('confirmStartedAt'))
+      if (started > 0 && Date.now() - started < CONFIRM_LEASE_MS) return 'not-open'
+      const resSnap = await tx.get(db.collection(RESERVATIONS).doc(row.date))
+      const resStatus = resSnap.exists ? text(resSnap.get('status')) : ''
+      const resRequestId = resSnap.exists ? text(resSnap.get('requestId')) : ''
+      if (resRequestId === row.id && (resStatus === 'confirmed' || resStatus === 'cancelling')) return 'not-open'
+      if (resSnap.exists && resRequestId === row.id && resStatus === 'confirming') tx.delete(resSnap.ref)
+    }
     tx.set(
       ref,
       {
@@ -130,13 +137,43 @@ export async function rejectContentDayRequest(id: string): Promise<'rejected' | 
   })
 }
 
-export async function readConfirmedContentDay(id: string): Promise<ContentDayRequest | null> {
+export async function readContentDayForCancel(id: string): Promise<ContentDayRequest | null> {
   if (!DOC_ID_PATTERN.test(id)) return null
   const snap = await adminDb().collection(COLLECTION).doc(id).get()
   if (!snap.exists) return null
   const row = readRequest(snap.id, (snap.data() ?? {}) as Record<string, unknown>)
-  if (!row || row.status !== 'confirmed') return null
+  if (!row || (row.status !== 'confirmed' && row.status !== 'cancelling' && row.status !== 'cancelled')) return null
   return row
+}
+
+export async function beginContentDayCancellation(id: string, date: string): Promise<void> {
+  if (!DOC_ID_PATTERN.test(id) || !parseDateKey(date)) {
+    throw new Error('The Content Day could not be removed.')
+  }
+  const db = adminDb()
+  const ref = db.collection(COLLECTION).doc(id)
+  const resRef = db.collection(RESERVATIONS).doc(date)
+  await db.runTransaction(async (tx) => {
+    const [snap, resSnap] = await Promise.all([tx.get(ref), tx.get(resRef)])
+    const status = snap.exists ? text(snap.get('status')) : ''
+    if (status === 'cancelling' || status === 'cancelled') return
+    if (status !== 'confirmed') throw new Error('That confirmed Content Day was not found.')
+    if (resSnap.exists && text(resSnap.get('requestId')) !== id) {
+      throw new Error('That confirmed Content Day was not found.')
+    }
+    tx.set(ref, { status: 'cancelling', claimToken: '' }, { merge: true })
+    tx.set(
+      resRef,
+      {
+        date,
+        status: 'cancelling',
+        requestId: id,
+        eventId: text(snap.get('eventId')),
+        claimToken: '',
+      },
+      { merge: true },
+    )
+  })
 }
 
 export async function cancelConfirmedContentDayRecord(id: string, date: string): Promise<void> {
@@ -168,7 +205,7 @@ export async function isContentDayDateReserved(date: string, now = Date.now()): 
   const snap = await adminDb().collection(RESERVATIONS).doc(date).get()
   if (!snap.exists) return false
   const status = text(snap.get('status'))
-  if (status === 'confirmed') return true
+  if (status === 'confirmed' || status === 'cancelling') return true
   if (status === 'confirming') {
     const claimedAt = numberField(snap.get('claimedAt'))
     return now - claimedAt < CONFIRM_LEASE_MS
@@ -189,6 +226,7 @@ export async function claimContentDayForConfirm(
     if (!snap.exists) return { status: 'not-open' }
     const row = readRequest(snap.id, (snap.data() ?? {}) as Record<string, unknown>)
     if (!row) return { status: 'not-open' }
+    if (row.status === 'cancelling') return { status: 'not-open' }
     if (row.status === 'confirmed') {
       return { status: 'already-confirmed', request: row, eventId: text(snap.get('eventId')) }
     }
@@ -200,6 +238,8 @@ export async function claimContentDayForConfirm(
       const resRequestId = text(resSnap.get('requestId'))
       const resEventId = text(resSnap.get('eventId'))
       const resClaimedAt = numberField(resSnap.get('claimedAt'))
+
+      if (resStatus === 'cancelling') return { status: 'date-taken', date: row.date }
 
       if (resStatus === 'confirmed') {
         if (resRequestId === row.id) {
@@ -294,7 +334,9 @@ export async function markContentDayConfirmed(
   eventId: string,
   claimToken?: string,
 ): Promise<void> {
-  if (!DOC_ID_PATTERN.test(id) || !parseDateKey(date)) return
+  if (!DOC_ID_PATTERN.test(id) || !parseDateKey(date)) {
+    throw new Error('The Content Day confirmation could not be saved.')
+  }
   const db = adminDb()
   const ref = db.collection(COLLECTION).doc(id)
   const resRef = db.collection(RESERVATIONS).doc(date)
@@ -303,8 +345,9 @@ export async function markContentDayConfirmed(
     if (claimToken) {
       const reqToken = snap.exists ? text(snap.get('claimToken')) : ''
       const resToken = resSnap.exists ? text(resSnap.get('claimToken')) : ''
-      if (snap.exists && reqToken && reqToken !== claimToken) return
-      if (resSnap.exists && resToken && resToken !== claimToken) return
+      if ((snap.exists && reqToken && reqToken !== claimToken) || (resSnap.exists && resToken && resToken !== claimToken)) {
+        throw new Error('The Content Day confirmation could not be saved.')
+      }
     }
     tx.set(
       ref,
@@ -356,6 +399,7 @@ function isRequestStatus(value: string): value is ContentDayRequestStatus {
     case 'requested':
     case 'confirming':
     case 'confirmed':
+    case 'cancelling':
     case 'rejected':
     case 'cancelled':
       return true

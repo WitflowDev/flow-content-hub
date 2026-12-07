@@ -1,9 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { drainPendingJobs } from '@/lib/jobs/loop'
+import { CRON_TIME_BUDGET_MS } from '@/lib/jobs/queue'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+// 240s stays under the 5 minute job lease.
+export const maxDuration = 240
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET?.trim() ?? ''
@@ -17,7 +20,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
 
-  const summary = await drainPendingJobs({ maxJobs: 8, timeBudgetMs: 20_000 })
+  const summary = await drainPendingJobs({ maxJobs: 8, timeBudgetMs: CRON_TIME_BUDGET_MS })
   return NextResponse.json({ ok: true, ...summary })
 }
 

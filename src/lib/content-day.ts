@@ -23,7 +23,7 @@ export type ContentDayDraft = {
   company: string
 }
 
-export type ContentDayRequestStatus = 'requested' | 'confirming' | 'confirmed' | 'rejected' | 'cancelled'
+export type ContentDayRequestStatus = 'requested' | 'confirming' | 'confirmed' | 'cancelling' | 'rejected' | 'cancelled'
 
 export type ClientContentDayStatusTone = 'pending' | 'confirmed' | 'cancelled'
 
@@ -37,6 +37,7 @@ export function clientContentDayStatus(status: ContentDayRequestStatus): {
       return { tone: 'pending', label: 'Pending confirmation' }
     case 'confirmed':
       return { tone: 'confirmed', label: 'Confirmed' }
+    case 'cancelling':
     case 'rejected':
     case 'cancelled':
       return { tone: 'cancelled', label: 'Cancelled' }
@@ -61,6 +62,13 @@ export type ContentDayRequest = {
 }
 
 const fullDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+const LISBON_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Europe/Lisbon',
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
 
 export function isContentDayPlan(value: string): value is ContentDayPlanId {
   switch (value) {
@@ -130,9 +138,15 @@ export function canRequestContentDay(date: Date, minDate: Date, blocked?: Readon
   return !blocked?.has(dateKey(date))
 }
 
-export function firstContentDay(): { minDate: Date; date: Date } {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+export function lisbonDateKey(now = new Date()): string {
+  const parts = LISBON_DATE_FORMATTER.formatToParts(now)
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? ''
+  return `${value('year')}-${value('month')}-${value('day')}`
+}
+
+export function firstContentDay(now = new Date()): { minDate: Date; date: Date } {
+  const today = parseDateKey(lisbonDateKey(now))
+  if (!today) throw new Error('Choose an available date.')
   const minDate = new Date(today)
   minDate.setDate(minDate.getDate() + 5)
   const cursor = new Date(today.getFullYear(), today.getMonth() + 1, 1)

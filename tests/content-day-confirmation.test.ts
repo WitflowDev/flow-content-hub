@@ -10,7 +10,13 @@ import {
   getContentDayEvent,
 } from '@/lib/calendar/content-day'
 import { clientContentDayStatus } from '@/lib/content-day'
-import { listAccountContentDays, listConfirmedContentDays, listRequestedContentDays } from '@/lib/content-day-requests'
+import {
+  listAccountContentDays,
+  listConfirmedContentDays,
+  listRequestedContentDays,
+  markContentDayConfirmed,
+  saveContentDayRequest,
+} from '@/lib/content-day-requests'
 import { adminDb } from '@/lib/firebase/admin'
 
 vi.mock('server-only', () => ({}))
@@ -36,7 +42,9 @@ type DocData = Record<string, unknown>
 
 function createInMemoryFirestore(initial: Record<string, DocData> = {}) {
   const store = new Map<string, DocData>(Object.entries(initial))
+  const queries: Array<Array<{ field: string; op: string; value: unknown }>> = []
   let txChain = Promise.resolve()
+  let autoId = 0
 
   const makeSnap = (id: string, data: DocData | undefined, path: string) => ({
     id,
@@ -60,44 +68,49 @@ function createInMemoryFirestore(initial: Record<string, DocData> = {}) {
   }
 
   function makeQuery(name: string, filters: Array<{ field: string; op: string; value: unknown }>, cap?: number) {
+    const execute = async () => {
+      queries.push(filters)
+      const prefix = `${name}/`
+      const docs = Array.from(store.entries())
+        .filter(([path, data]) => {
+          if (!path.startsWith(prefix) || path.slice(prefix.length).includes('/')) return false
+          return filters.every(({ field, op, value }) => {
+            if (op === '==') return data[field] === value
+            if (op === 'in' && Array.isArray(value)) return value.includes(data[field])
+            return false
+          })
+        })
+        .slice(0, cap ?? Number.POSITIVE_INFINITY)
+        .map(([path, data]) => makeSnap(path.slice(prefix.length), data, path))
+      return { docs }
+    }
     return {
       where: (field: string, op: string, value: unknown) => makeQuery(name, [...filters, { field, op, value }], cap),
       limit: (n: number) => makeQuery(name, filters, n),
-      get: async () => {
-        const prefix = `${name}/`
-        const docs = Array.from(store.entries())
-          .filter(([path, data]) => {
-            if (!path.startsWith(prefix)) return false
-            return filters.every(({ field, op, value }) => {
-              if (op === '==') return data[field] === value
-              if (op === 'in' && Array.isArray(value)) return value.includes(data[field])
-              return false
-            })
-          })
-          .slice(0, cap ?? Number.POSITIVE_INFINITY)
-          .map(([path, data]) => makeSnap(path.slice(prefix.length), data, path))
-        return { docs }
-      },
+      get: execute,
+      execute,
     }
   }
 
   const db = {
     collection: (name: string) => ({
-      doc: (id: string) => makeRef(`${name}/${id}`),
+      doc: (id?: string) => makeRef(`${name}/${id ?? `auto${++autoId}`}`),
       where: (field: string, op: string, value: unknown) => makeQuery(name, [{ field, op, value }]),
     }),
     runTransaction: async <T>(
       fn: (tx: {
-        get: (ref: { path: string }) => Promise<ReturnType<typeof makeSnap>>
+        get: (target: { path?: string; execute?: () => Promise<unknown> }) => Promise<unknown>
         set: (ref: { path: string }, data: DocData, opts?: { merge?: boolean }) => void
         delete: (ref: { path: string }) => void
       }) => Promise<T>,
     ): Promise<T> => {
       const run = txChain.then(async () => {
         const tx = {
-          get: async (ref: { path: string }) => {
-            const id = ref.path.split('/').pop() ?? ''
-            return makeSnap(id, store.get(ref.path), ref.path)
+          get: async (target: { path?: string; execute?: () => Promise<unknown> }) => {
+            if (target.execute) return target.execute()
+            const path = target.path ?? ''
+            const id = path.split('/').pop() ?? ''
+            return makeSnap(id, store.get(path), path)
           },
           set: (ref: { path: string }, data: DocData, opts?: { merge?: boolean }) => {
             const next = opts?.merge ? { ...store.get(ref.path), ...data } : { ...data }
@@ -117,7 +130,7 @@ function createInMemoryFirestore(initial: Record<string, DocData> = {}) {
     },
   }
 
-  return { db, store }
+  return { db, store, queries }
 }
 
 beforeEach(() => {
@@ -292,7 +305,11 @@ test('deleteContentDay removes Calendar event, marks Firestore request as cancel
     },
   })
   vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
-  vi.mocked(deleteContentDayEvent).mockResolvedValueOnce('deleted')
+  vi.mocked(deleteContentDayEvent).mockImplementationOnce(async () => {
+    expect(store.get('contentDayRequests/reqDel')?.status).toBe('cancelling')
+    expect(store.get('contentDayReservations/2027-06-23')?.status).toBe('cancelling')
+    return 'deleted'
+  })
 
   const result = await deleteContentDay({ id: 'reqDel' })
   expect(result).toEqual({ ok: true })
@@ -370,6 +387,16 @@ test('listRequestedContentDays and listConfirmedContentDays return pending and c
       status: 'confirmed',
       eventId: 'flocontentdate20270803',
     },
+    'contentDayRequests/reqCancel': {
+      accountId: 'acc1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      company: 'Alpha Co',
+      plan: 'monthly',
+      date: '2027-08-01',
+      status: 'cancelling',
+      eventId: 'flocontentdate20270801',
+    },
     'contentDayRequests/reqX': {
       accountId: 'acc1',
       name: 'Alice',
@@ -387,16 +414,17 @@ test('listRequestedContentDays and listConfirmedContentDays return pending and c
   expect(pending.map((row) => row.id)).toEqual(['reqP1', 'reqP2'])
 
   const confirmed = await listConfirmedContentDays()
-  expect(confirmed.map((row) => row.id)).toEqual(['reqC1', 'reqC2'])
+  expect(confirmed.map((row) => row.id)).toEqual(['reqCancel', 'reqC1', 'reqC2'])
 
   const clientRows = await listAccountContentDays('acc1')
-  expect(clientRows.map((row) => row.id)).toEqual(['reqX', 'reqC1', 'reqP2'])
+  expect(clientRows.map((row) => row.id)).toEqual(['reqX', 'reqC1', 'reqCancel', 'reqP2'])
 })
 
 test('clientContentDayStatus maps all request states to Pending confirmation, Confirmed, and Cancelled', () => {
   expect(clientContentDayStatus('requested')).toEqual({ tone: 'pending', label: 'Pending confirmation' })
   expect(clientContentDayStatus('confirming')).toEqual({ tone: 'pending', label: 'Pending confirmation' })
   expect(clientContentDayStatus('confirmed')).toEqual({ tone: 'confirmed', label: 'Confirmed' })
+  expect(clientContentDayStatus('cancelling')).toEqual({ tone: 'cancelled', label: 'Cancelled' })
   expect(clientContentDayStatus('rejected')).toEqual({ tone: 'cancelled', label: 'Cancelled' })
   expect(clientContentDayStatus('cancelled')).toEqual({ tone: 'cancelled', label: 'Cancelled' })
 })
@@ -425,7 +453,158 @@ test('deleteContentDay preserves Firestore records and returns error when Calend
 
   const result = await deleteContentDay({ id: 'reqFail' })
   expect(result).toEqual({ ok: false, message: 'Google Calendar could not be updated.' })
-  expect(store.has('contentDayRequests/reqFail')).toBe(true)
-  expect(store.has('contentDayReservations/2027-06-25')).toBe(true)
+  expect(store.get('contentDayRequests/reqFail')?.status).toBe('cancelling')
+  expect(store.get('contentDayReservations/2027-06-25')?.status).toBe('cancelling')
   expect(invalidateContentDayAvailabilityCache).not.toHaveBeenCalled()
+
+  vi.mocked(deleteContentDayEvent).mockResolvedValueOnce('deleted')
+  const retry = await deleteContentDay({ id: 'reqFail' })
+  expect(retry).toEqual({ ok: true })
+  expect(deleteContentDayEvent).toHaveBeenCalledTimes(2)
+  expect(store.get('contentDayRequests/reqFail')?.status).toBe('cancelled')
+  expect(store.has('contentDayReservations/2027-06-25')).toBe(false)
+})
+
+test('deleteContentDay deletes the Calendar event again when the request is already cancelled', async () => {
+  const { db, store } = createInMemoryFirestore({
+    'contentDayRequests/reqAgain': {
+      accountId: 'acc1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      company: 'Alpha Co',
+      plan: 'monthly',
+      date: '2027-06-26',
+      status: 'cancelled',
+      eventId: 'flocontentdate20270626',
+    },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+  vi.mocked(deleteContentDayEvent).mockResolvedValueOnce('not-found')
+
+  const result = await deleteContentDay({ id: 'reqAgain' })
+  expect(result).toEqual({ ok: true })
+  expect(deleteContentDayEvent).toHaveBeenCalledWith('flocontentdate20270626')
+  expect(store.get('contentDayRequests/reqAgain')?.status).toBe('cancelled')
+})
+
+test('markContentDayConfirmed throws when the claim token does not match and leaves the request unconfirmed', async () => {
+  const { db, store } = createInMemoryFirestore({
+    'contentDayRequests/reqTok': {
+      accountId: 'acc1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      company: 'Alpha Co',
+      plan: 'monthly',
+      date: '2027-06-18',
+      status: 'confirming',
+      claimToken: 'token-a',
+    },
+    'contentDayReservations/2027-06-18': {
+      date: '2027-06-18',
+      status: 'confirming',
+      requestId: 'reqTok',
+      claimToken: 'token-a',
+    },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+
+  await expect(markContentDayConfirmed('reqTok', '2027-06-18', 'evt1', 'token-b')).rejects.toThrow(
+    'The Content Day confirmation could not be saved.',
+  )
+  expect(store.get('contentDayRequests/reqTok')?.status).toBe('confirming')
+  expect(store.get('contentDayReservations/2027-06-18')?.status).toBe('confirming')
+})
+
+test('saveContentDayRequest reuses an open request without a compound status query', async () => {
+  const { db, store, queries } = createInMemoryFirestore({
+    'contentDayRequests/open1': {
+      accountId: 'acc1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      company: 'Alpha Co',
+      plan: 'monthly',
+      date: '2027-09-01',
+      status: 'requested',
+    },
+    'contentDayRequests/kept': {
+      accountId: 'acc1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      company: 'Alpha Co',
+      plan: 'monthly',
+      date: '2027-09-02',
+      status: 'confirmed',
+      eventId: 'evt',
+    },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+
+  const saved = await saveContentDayRequest({
+    accountId: 'acc1',
+    name: 'Alice',
+    email: 'alice@example.com',
+    company: 'Alpha Co',
+    plan: 'quarterly',
+    date: '2027-09-04',
+  })
+
+  expect(saved.id).toBe('open1')
+  expect(saved.status).toBe('requested')
+  expect(store.get('contentDayRequests/open1')?.date).toBe('2027-09-04')
+  expect(store.get('contentDayRequests/kept')?.status).toBe('confirmed')
+  expect(queries.some((filters) => filters.some((filter) => filter.field === 'status'))).toBe(false)
+  expect(queries.some((filters) => filters.some((filter) => filter.field === 'accountId' && filter.op === '=='))).toBe(true)
+})
+
+test('rejectContentDay recovers an expired confirming request and leaves a live claim alone', async () => {
+  const now = Date.now()
+  const { db, store } = createInMemoryFirestore({
+    'contentDayRequests/expired': {
+      accountId: 'acc1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      company: 'Alpha Co',
+      plan: 'monthly',
+      date: '2027-09-10',
+      status: 'confirming',
+      confirmStartedAt: now - 120_000,
+      claimToken: 'old',
+    },
+    'contentDayReservations/2027-09-10': {
+      date: '2027-09-10',
+      status: 'confirming',
+      requestId: 'expired',
+      claimToken: 'old',
+      claimedAt: now - 120_000,
+    },
+    'contentDayRequests/live': {
+      accountId: 'acc2',
+      name: 'Bob',
+      email: 'bob@example.com',
+      company: 'Beta Co',
+      plan: 'quarterly',
+      date: '2027-09-11',
+      status: 'confirming',
+      confirmStartedAt: now,
+      claimToken: 'live',
+    },
+    'contentDayReservations/2027-09-11': {
+      date: '2027-09-11',
+      status: 'confirming',
+      requestId: 'live',
+      claimToken: 'live',
+      claimedAt: now,
+    },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+
+  const expired = await rejectContentDay({ id: 'expired' })
+  expect(expired).toEqual({ ok: true })
+  expect(store.get('contentDayRequests/expired')?.status).toBe('rejected')
+  expect(store.has('contentDayReservations/2027-09-10')).toBe(false)
+
+  const live = await rejectContentDay({ id: 'live' })
+  expect(live).toEqual({ ok: false, message: 'That Content Day request is no longer open.' })
+  expect(store.get('contentDayRequests/live')?.status).toBe('confirming')
+  expect(store.get('contentDayReservations/2027-09-11')?.status).toBe('confirming')
 })

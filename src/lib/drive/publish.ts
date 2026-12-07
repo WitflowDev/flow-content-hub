@@ -115,7 +115,7 @@ export async function writeCollectionMaps(folderId: string, maps: ContentMapReco
     .set({ maps: maps.slice(0, 12), driveFolderId: folderId }, { merge: true })
 }
 
-export async function dropFilesFromMaps(folderId: string, fileIds: string[]): Promise<void> {
+export async function dropRemovedFiles(folderId: string, fileIds: string[]): Promise<void> {
   const drop = new Set(fileIds.filter(isDriveFileId))
   if (!isDriveFileId(folderId) || drop.size === 0) return
   const db = adminDb()
@@ -125,8 +125,15 @@ export async function dropFilesFromMaps(folderId: string, fileIds: string[]): Pr
     const maps = storedMaps(existing.get('maps'))
       .map((map) => ({ ...map, fileIds: map.fileIds.filter((id) => !drop.has(id)) }))
       .filter((map) => map.fileIds.length >= 2)
-    tx.set(ref, { maps, driveFolderId: folderId }, { merge: true })
+    const cover = existing.get('coverFileId')
+    const patch: Record<string, unknown> = { maps, driveFolderId: folderId }
+    if (typeof cover === 'string' && drop.has(cover)) patch.coverFileId = FieldValue.delete()
+    tx.set(ref, patch, { merge: true })
   })
+}
+
+export async function dropFilesFromMaps(folderId: string, fileIds: string[]): Promise<void> {
+  await dropRemovedFiles(folderId, fileIds)
 }
 
 export async function writeCollectionCover(folderId: string, coverFileId: string): Promise<void> {
@@ -140,18 +147,19 @@ export async function writeCollectionCover(folderId: string, coverFileId: string
 }
 
 export async function dropCollectionCover(folderId: string, fileIds: string[]): Promise<void> {
-  if (!isDriveFileId(folderId) || fileIds.length === 0) return
-  const ref = adminDb().collection('collections').doc(folderId)
-  const existing = await ref.get()
-  const cover = existing.get('coverFileId')
-  if (typeof cover === 'string' && fileIds.includes(cover)) {
-    await ref.set({ coverFileId: FieldValue.delete() }, { merge: true })
-  }
+  await dropRemovedFiles(folderId, fileIds)
 }
 
 export async function deleteCollectionState(folderId: string): Promise<void> {
   if (!isDriveFileId(folderId)) return
-  await adminDb().collection('collections').doc(folderId).delete()
+  const db = adminDb()
+  const ref = db.collection('collections').doc(folderId)
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const token = snap.get('shareToken')
+    if (typeof token === 'string' && token) tx.delete(db.collection('shares').doc(token))
+    tx.delete(ref)
+  })
 }
 
 function storedCover(value: unknown): string {

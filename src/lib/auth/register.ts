@@ -76,6 +76,9 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
       { merge: true },
     )
   } catch (error) {
+    const patch: { folderProvisioningUntil: number; driveFolderId?: string } = { folderProvisioningUntil: 0 }
+    if (driveFolderId) patch.driveFolderId = driveFolderId
+    await ref.set(patch, { merge: true }).catch(() => undefined)
     console.error(error instanceof Error ? error.message : 'The account could not be saved.')
     return { status: 'error', message: 'The account could not be saved.' }
   }

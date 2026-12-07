@@ -7,6 +7,7 @@ import { parseInterfaceTheme, readFlowLogo, readInterfaceTheme, type FlowLogo, t
 import type { AdminUser } from '@/lib/admin/types'
 import { ADMIN_USER_PAGE_SIZE, mapAdminUser } from '@/lib/admin/user-map'
 import { requireAdmin } from '@/lib/auth/admin'
+import { purgeAccountData } from '@/lib/admin/account-cleanup'
 import { companyFolderName, createClientDriveFolder, ownerAccessConfigured, trashOwnedItem } from '@/lib/drive/owner'
 import { adminAuth, adminDb } from '@/lib/firebase/admin'
 import { readStoredPalette, type ThemePalette } from '@/lib/theme-palette'
@@ -182,7 +183,8 @@ export async function updateAdminUser(input: UserInput & { id: string }): Promis
       { merge: true },
     )
     tx.set(guardRef, { adminCount: nextAdminCount, updatedAt: Date.now() }, { merge: true })
-    return { ok: true as const, previousData: current.data() ?? {}, wasAdmin }
+    const previousAdminCount = otherAdmins + (wasAdmin ? 1 : 0)
+    return { ok: true as const, previousData: current.data() ?? {}, wasAdmin, previousAdminCount }
   })
 
   if (!txResult.ok) {
@@ -197,7 +199,12 @@ export async function updateAdminUser(input: UserInput & { id: string }): Promis
       ...(saved.password ? { password: saved.password } : {}),
     })
   } catch (error) {
-    await ref.set(txResult.previousData).catch(() => undefined)
+    await db
+      .runTransaction(async (tx) => {
+        tx.set(ref, txResult.previousData)
+        tx.set(guardRef, { adminCount: txResult.previousAdminCount, updatedAt: Date.now() }, { merge: true })
+      })
+      .catch(() => undefined)
     if (createdFolderId) await trashOwnedItem(createdFolderId).catch(() => undefined)
     if (authCode(error) === 'auth/user-not-found') {
       return { ok: false, message: 'That account was not found in authentication.' }
@@ -234,10 +241,23 @@ export async function deleteAdminUser(id: string): Promise<Result> {
     }
     tx.delete(ref)
     tx.set(guardRef, { adminCount: otherAdmins, updatedAt: Date.now() }, { merge: true })
-    return { ok: true as const, previousData: current.data() ?? {} }
+    const folder = current.get('driveFolderId')
+    return {
+      ok: true as const,
+      previousData: current.data() ?? {},
+      driveFolderId: typeof folder === 'string' ? folder : '',
+    }
   })
 
   if (!txResult.ok) return { ok: false, message: txResult.message }
+
+  try {
+    await purgeAccountData(db, id, txResult.driveFolderId)
+  } catch (error) {
+    await ref.set(txResult.previousData).catch(() => undefined)
+    console.error(error instanceof Error ? error.message : 'The account could not be deleted.')
+    return { ok: false, message: 'The account could not be deleted.' }
+  }
 
   try {
     await adminAuth().deleteUser(id)

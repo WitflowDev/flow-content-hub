@@ -27,7 +27,10 @@ export type JobRecord = {
 }
 
 const MAX_ATTEMPTS = 3
-const LEASE_MS = 5 * 60 * 1000
+export const LEASE_MS = 5 * 60 * 1000
+// Stay under the lease so a platform kill cannot overlap the next claim.
+export const CRON_MAX_DURATION_SECONDS = 240
+export const CRON_TIME_BUDGET_MS = 210_000
 const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 
 export async function enqueueJob(input: {
@@ -67,18 +70,26 @@ export async function enqueueJob(input: {
 
   await db.runTransaction(async (tx) => {
     const existing = await tx.get(ref)
-    if (existing.exists) {
-      const status = existing.get('status')
-      const leaseUntil = numberField(existing.get('leaseUntil'))
-      const now = Date.now()
-      if (status === 'queued') return
-      if (status === 'running' && leaseUntil > now) {
-        if (input.kind === 'sync-library' || input.requestRerunIfRunning === true) {
-          tx.update(ref, { rerunRequested: true })
-        }
-        return
-      }
+    if (!existing.exists) {
+      tx.set(ref, payload)
+      return
     }
+    const status = existing.get('status')
+    const leaseUntil = numberField(existing.get('leaseUntil'))
+    const now = Date.now()
+    if (status === 'queued') {
+      const patch: Record<string, unknown> = { runAt: payload.runAt }
+      if (typeof input.warmCursor === 'number' && input.warmCursor >= 0) patch.warmCursor = input.warmCursor
+      tx.update(ref, patch)
+      return
+    }
+    if (status === 'running' && leaseUntil > now) {
+      if (input.kind === 'sync-library' || input.requestRerunIfRunning === true) {
+        tx.update(ref, { rerunRequested: true })
+      }
+      return
+    }
+    if (status === 'running') return
     tx.set(ref, payload)
   })
   return ref.id
@@ -119,19 +130,29 @@ export async function claimSpecificJob(id: string): Promise<JobRecord | null> {
     const isQueuedReady = status === 'queued' && runAt <= now
     const isExpiredRunning = status === 'running' && leaseUntil <= now
     if (!isQueuedReady && !isExpiredRunning) return null
-    const attempts = numberField(snap.get('attempts')) + 1
+    const attempts = numberField(snap.get('attempts'))
+    if (attempts >= MAX_ATTEMPTS) {
+      tx.update(snap.ref, {
+        status: 'error',
+        error: 'The job exceeded its retry limit.',
+        leaseUntil: 0,
+        leaseToken: '',
+      })
+      return null
+    }
+    const nextAttempts = attempts + 1
     const nextLease = now + LEASE_MS
     const leaseToken = randomUUID()
     tx.update(snap.ref, {
       status: 'running',
-      attempts,
+      attempts: nextAttempts,
       leaseUntil: nextLease,
       leaseToken,
       rerunRequested: false,
     })
     return toRecord(snap.id, snap, {
       status: 'running',
-      attempts,
+      attempts: nextAttempts,
       leaseUntil: nextLease,
       leaseToken,
       rerunRequested: false,

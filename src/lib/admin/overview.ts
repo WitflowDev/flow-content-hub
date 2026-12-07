@@ -10,7 +10,7 @@ import { readCollectionRecords } from '@/lib/drive/publish'
 import { adminDb } from '@/lib/firebase/admin'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob } from '@/lib/jobs/queue'
-import { readLibraryIndex, type StoredLibrary } from '@/lib/library-index/store'
+import { readLibraryIndexMeta, type LibraryAdminBoard } from '@/lib/library-index/store'
 import { reportError } from '@/lib/observe'
 
 const INDEX_READ_CONCURRENCY = 6
@@ -61,20 +61,19 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const clientsWithFolders = accounts.filter((account) => account.role === 'client' && account.hasFolder)
   const indexedReads = await mapWithConcurrency(clientsWithFolders, INDEX_READ_CONCURRENCY, async (account) => ({
     account,
-    indexed: await readLibraryIndex(account.driveFolderId).catch(() => null),
+    meta: await readLibraryIndexMeta(account.driveFolderId).catch(() => null),
   }))
 
-  const missingIndex = indexedReads.filter((entry) => entry.indexed === null)
-  const preparingIds = new Set(missingIndex.map((entry) => entry.account.id))
-  if (missingIndex.length > 0) {
-    scheduleMissingSync(missingIndex.map((entry) => ({ uid: entry.account.id, folderId: entry.account.driveFolderId })))
+  const preparing = indexedReads.filter((entry) => !entry.meta?.board)
+  const preparingIds = new Set(preparing.map((entry) => entry.account.id))
+  if (preparing.length > 0) {
+    scheduleMissingSync(preparing.map((entry) => ({ uid: entry.account.id, folderId: entry.account.driveFolderId })))
   }
 
   const allCollectionIds: string[] = []
   for (const entry of indexedReads) {
-    if (entry.indexed) {
-      for (const col of entry.indexed.snapshot.collections) allCollectionIds.push(col.slug)
-    }
+    if (!entry.meta?.board) continue
+    for (const col of entry.meta.board.collections) allCollectionIds.push(col.id)
   }
   const records = await readCollectionRecords(allCollectionIds)
 
@@ -83,8 +82,8 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   const collections: AdminCollectionRow[] = []
 
   for (const entry of indexedReads) {
-    if (!entry.indexed) continue
-    const summary = summarizeIndexed(entry.account, entry.indexed, records)
+    if (!entry.meta?.board) continue
+    const summary = summarizeBoard(entry.account, entry.meta.board, records)
     publishedAssets += summary.publishedAssets
     draftCollections += summary.draftCollections
     collections.push(...summary.collections)
@@ -114,55 +113,32 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   }
 }
 
-function summarizeIndexed(
+function summarizeBoard(
   account: { id: string; label: string; driveFolderId: string },
-  stored: StoredLibrary,
+  board: LibraryAdminBoard,
   records: Awaited<ReturnType<typeof readCollectionRecords>>,
 ): { publishedAssets: number; draftCollections: number; collections: AdminCollectionRow[] } {
-  const { items, collections: indexedCollections } = stored.snapshot
-  const itemById = new Map(items.map((item) => [item.id, item]))
-  const draftIds = new Set<string>()
-  const draftTitles = new Set<string>()
-
-  for (const col of indexedCollections) {
-    const record = records.get(col.slug)
-    const published = record ? record.published : col.published !== false
-    if (!published) {
-      draftIds.add(col.slug)
-      draftTitles.add(col.title)
-    }
-  }
-
-  let publishedAssets = 0
-  for (const item of items) {
-    const isDraft =
-      item.collectionId !== undefined
-        ? item.collectionId !== '' && draftIds.has(item.collectionId)
-        : item.collection !== '' && draftTitles.has(item.collection)
-    if (!isDraft) publishedAssets += 1
-  }
-
-  const rows: AdminCollectionRow[] = indexedCollections.map((col) => {
-    const record = records.get(col.slug)
-    const published = record ? record.published : col.published !== false
-    const chosenId = record?.coverFileId ? `drive-${record.coverFileId}` : col.cover[0] ?? col.ids[0] ?? ''
-    const coverItem = itemById.get(chosenId) ?? (col.ids[0] ? itemById.get(col.ids[0]) : undefined)
+  let draftCollections = 0
+  const rows: AdminCollectionRow[] = board.collections.map((col) => {
+    const record = records.get(col.id)
+    const published = record ? record.published : col.published
+    if (!published) draftCollections += 1
+    const coverFileId = record?.coverFileId || col.coverFileId
     return {
-      id: col.slug,
+      id: col.id,
       title: col.title,
       count: col.count,
       published,
       accountId: account.id,
       accountLabel: account.label,
       clientFolderId: account.driveFolderId,
-      coverFileId: coverItem?.driveFileId ?? null,
-      coverVideo: coverItem?.type === 'Video',
-      description: record?.description ?? col.description ?? '',
-      tags: record?.tags ?? col.tags ?? [],
+      coverFileId: coverFileId || null,
+      coverVideo: col.coverVideo,
+      description: record ? record.description : col.description,
+      tags: record ? record.tags : col.tags,
     }
   })
-
-  return { publishedAssets, draftCollections: draftIds.size, collections: rows }
+  return { publishedAssets: board.publishedAssets, draftCollections, collections: rows }
 }
 
 function scheduleMissingSync(targets: Array<{ uid: string; folderId: string }>): void {

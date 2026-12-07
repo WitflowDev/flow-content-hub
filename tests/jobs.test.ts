@@ -316,8 +316,63 @@ test('GET /api/cron/jobs enforces CRON_SECRET and drains eligible jobs when auth
   expect(authorized.status).toBe(200)
   const body = (await authorized.json()) as { ok: boolean; processed: number; succeeded: number; failed: number }
   expect(body).toMatchObject({ ok: true, processed: 1, succeeded: 1, failed: 0 })
-  expect(syncLibraryFolder).toHaveBeenCalledWith('cronFolder')
+  expect(syncLibraryFolder).toHaveBeenCalledWith('cronFolder', expect.anything())
 
   const done = await readJob(jobId)
   expect(done?.status).toBe('done')
+})
+
+test('claimSpecificJob dead-letters a job that already used every attempt', async () => {
+  const now = Date.now()
+  const { db, store } = createInMemoryFirestore({
+    'jobs/sync-library_stuck': {
+      kind: 'sync-library',
+      folderId: 'stuck',
+      uid: 'u1',
+      collectionId: '',
+      fileIds: [],
+      status: 'running',
+      attempts: 3,
+      runAt: now - 1000,
+      leaseUntil: now - 1000,
+      leaseToken: 'old',
+      rerunRequested: false,
+      warmCursor: 0,
+      error: '',
+      filePath: '',
+    },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+
+  const claimed = await claimSpecificJob('sync-library_stuck')
+  expect(claimed).toBeNull()
+  expect(store.get('jobs/sync-library_stuck')?.status).toBe('error')
+  expect(store.get('jobs/sync-library_stuck')?.leaseToken).toBe('')
+
+  const again = await claimSpecificJob('sync-library_stuck')
+  expect(again).toBeNull()
+})
+
+test('enqueueJob updates a queued job in place and leaves an expired running job for claim', async () => {
+  const { db, store } = createInMemoryFirestore()
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+
+  const queuedId = await enqueueJob({ kind: 'warm-thumbnails', folderId: 'warmFolder', uid: 'u1', warmCursor: 4 })
+  store.set(`jobs/${queuedId}`, { ...store.get(`jobs/${queuedId}`), attempts: 2, error: 'keep' })
+  await enqueueJob({ kind: 'warm-thumbnails', folderId: 'warmFolder', uid: 'u1', warmCursor: 18 })
+  const queued = await readJob(queuedId)
+  expect(queued?.status).toBe('queued')
+  expect(queued?.warmCursor).toBe(18)
+  expect(queued?.attempts).toBe(2)
+  expect(store.get(`jobs/${queuedId}`)?.error).toBe('keep')
+
+  const runningId = await enqueueJob({ kind: 'sync-library', folderId: 'runFolder', uid: 'u1' })
+  const claimed = await claimSpecificJob(runningId)
+  expect(claimed).not.toBeNull()
+  store.set(`jobs/${runningId}`, { ...store.get(`jobs/${runningId}`), leaseUntil: Date.now() - 50 })
+  await enqueueJob({ kind: 'sync-library', folderId: 'runFolder', uid: 'admin', warmCursor: 9 })
+  const running = await readJob(runningId)
+  expect(running?.status).toBe('running')
+  expect(running?.leaseToken).toBe(claimed?.leaseToken)
+  expect(running?.warmCursor).toBe(0)
 })
