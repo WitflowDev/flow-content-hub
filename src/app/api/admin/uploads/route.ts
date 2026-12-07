@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { openAdminUpload, prepareAdminUpload } from '@/lib/admin/uploads'
 import { parsePrepareUploadRequest, parseStartUploadRequest } from '@/lib/admin/upload-validation'
 import { requireAdmin } from '@/lib/auth/admin'
+import { reportError } from '@/lib/observe'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
       const session = await prepareAdminUpload(admin.uid, prepared)
       return NextResponse.json(session)
     } catch (error) {
+      reportError('uploads.prepare', error)
       return NextResponse.json({ error: publicMessage(error, 'The upload could not be started.') }, { status: 400 })
     }
   }
@@ -37,6 +39,7 @@ export async function POST(request: Request) {
     const session = await openAdminUpload(admin.uid, { ...parsed, origin: requestOrigin(request) })
     return NextResponse.json(session)
   } catch (error) {
+    reportError('uploads.start', error)
     return NextResponse.json({ error: publicMessage(error, 'The upload could not be started.') }, { status: 400 })
   }
 }

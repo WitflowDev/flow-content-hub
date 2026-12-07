@@ -20,7 +20,7 @@ const contentSecurityPolicy = [
 const nextConfig: NextConfig = {
   agentRules: false,
   devIndicators: false,
-  serverExternalPackages: ['google-auth-library', 'firebase-admin', 'fflate'],
+  serverExternalPackages: ['google-auth-library', 'firebase-admin'],
   async headers() {
     return [
       {

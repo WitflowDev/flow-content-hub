@@ -6,7 +6,6 @@ import { readVisibleLibraryItem } from '@/lib/drive/library'
 import { driveFolderForCurrentUser } from '@/lib/drive/resolve'
 import { getSessionUser } from '@/lib/firebase/session'
 import { contentDisposition } from '@/lib/http/disposition'
-import { enqueueJob } from '@/lib/jobs/queue'
 import { reportError } from '@/lib/observe'
 import { embargoActive, pressText } from '@/lib/press'
 import { readPreviewTarget } from '@/lib/preview'
@@ -80,33 +79,4 @@ export async function GET(request: Request) {
       'X-Content-Type-Options': 'nosniff',
     },
   })
-}
-
-export async function POST(request: Request) {
-  const user = await getSessionUser()
-  if (!user) return NextResponse.json({ message: 'Sign in to download.' }, { status: 401 })
-  const folder = await driveFolderForCurrentUser()
-  if (!folder) return NextResponse.json({ message: 'This account has no Drive folder.' }, { status: 404 })
-
-  let fileId = ''
-  try {
-    const body: unknown = await request.json()
-    if (body && typeof body === 'object' && 'fileId' in body && typeof body.fileId === 'string') fileId = body.fileId
-  } catch {
-    return NextResponse.json({ message: 'The press kit could not be prepared.' }, { status: 400 })
-  }
-  if (!isDriveFileId(fileId)) return NextResponse.json({ message: 'That file is not available.' }, { status: 404 })
-
-  const item = await readVisibleLibraryItem(folder.id, fileId)
-  if (!item?.captionApproved || !item.credit || embargoActive(item.embargoUntil ?? '')) {
-    return NextResponse.json({ message: 'This file is not cleared for a press kit.' }, { status: 404 })
-  }
-
-  const jobId = await enqueueJob({
-    kind: 'press-kit',
-    folderId: folder.id,
-    uid: user.uid,
-    fileIds: [fileId],
-  })
-  return NextResponse.json({ jobId }, { status: 202 })
 }

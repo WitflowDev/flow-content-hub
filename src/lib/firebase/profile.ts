@@ -4,6 +4,7 @@ import { favoriteIds } from '@/lib/favorites/store'
 import { adminDb } from '@/lib/firebase/admin'
 import { parseRole, type AppRole } from '@/lib/auth'
 import { parseInterfaceTheme, readFlowLogo, type FlowLogo, type InterfaceTheme } from '@/lib/interface-theme'
+import { reportError } from '@/lib/observe'
 import { readStoredPalette, type ThemePalette } from '@/lib/theme-palette'
 
 export type AccountProfile = {
@@ -59,10 +60,16 @@ export async function ensureUserProfile(user: { uid: string; email: string | nul
       interfaceTheme: created.interfaceTheme,
     })
     return created
-  } catch {
-    const raced = await readUserProfile(user.uid)
-    if (raced) return raced
-    return created
+  } catch (error) {
+    try {
+      const raced = await readUserProfile(user.uid)
+      if (raced) return raced
+    } catch (readError) {
+      reportError('profile.create', readError)
+      throw readError
+    }
+    reportError('profile.create', error)
+    throw error
   }
 }
 

@@ -3,10 +3,15 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { FLOW_EMAIL_HEADER, FLOW_UID_HEADER, SESSION_COOKIE } from '@/lib/firebase/config'
 import { adminAuth } from '@/lib/firebase/admin'
 import { proxy } from '@/proxy'
+import { reportError } from '@/lib/observe'
 
 vi.mock('@/lib/firebase/admin', () => ({
   adminAuth: vi.fn(),
   adminDb: vi.fn(),
+}))
+vi.mock('@/lib/observe', () => ({
+  recordMetric: vi.fn(),
+  reportError: vi.fn(),
 }))
 
 afterEach(() => {
@@ -82,4 +87,29 @@ test('privacy and terms pages are publicly accessible without a session', async 
     expect(headers?.get(FLOW_UID_HEADER)).toBeNull()
     expect(headers?.get(FLOW_EMAIL_HEADER)).toBeNull()
   }
+})
+
+test('expected session cookie failures stay out of the error log', async () => {
+  for (const code of ['auth/session-cookie-expired', 'auth/session-cookie-revoked', 'auth/argument-error']) {
+    vi.mocked(adminAuth).mockReturnValue({
+      verifySessionCookie: vi.fn().mockRejectedValue(Object.assign(new Error(code), { code })),
+    } as unknown as ReturnType<typeof adminAuth>)
+    const response = await proxy(
+      new NextRequest('http://localhost/collections', {
+        headers: { cookie: `${SESSION_COOKIE}=stale` },
+      }),
+    )
+    expect(response.status).toBe(307)
+  }
+  expect(reportError).not.toHaveBeenCalled()
+
+  vi.mocked(adminAuth).mockReturnValue({
+    verifySessionCookie: vi.fn().mockRejectedValue(new Error('Could not load the Admin SDK credential')),
+  } as unknown as ReturnType<typeof adminAuth>)
+  await proxy(
+    new NextRequest('http://localhost/collections', {
+      headers: { cookie: `${SESSION_COOKIE}=broken` },
+    }),
+  )
+  expect(reportError).toHaveBeenCalledWith('auth.session', expect.any(Error))
 })

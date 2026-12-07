@@ -3,6 +3,7 @@ import { busyContentDayKeys, contentDayCalendarConfigured } from '@/lib/calendar
 import { canRequestContentDay, firstContentDay, isContentDayPlan, parseDateKey } from '@/lib/content-day'
 import { isContentDayDateReserved, saveContentDayRequest } from '@/lib/content-day-requests'
 import { getSessionUser } from '@/lib/firebase/session'
+import { reportError } from '@/lib/observe'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -30,7 +31,8 @@ export async function POST(request: Request) {
     try {
       const busy = await busyContentDayKeys(parsed.date, parsed.date)
       if (busy.includes(parsed.date)) return NextResponse.json({ error: 'That day is no longer available.' }, { status: 409 })
-    } catch {
+    } catch (error) {
+      reportError('content-day.calendar', error)
       return NextResponse.json({ error: 'Google Calendar availability could not be read.' }, { status: 503 })
     }
   }
@@ -38,7 +40,8 @@ export async function POST(request: Request) {
   try {
     const saved = await saveContentDayRequest({ accountId: user.uid, ...parsed })
     return NextResponse.json({ ok: true, request: saved })
-  } catch {
+  } catch (error) {
+    reportError('content-day.save', error)
     return NextResponse.json({ error: 'The request could not be saved.' }, { status: 500 })
   }
 }

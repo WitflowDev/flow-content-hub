@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { DocumentSnapshot } from 'firebase-admin/firestore'
 import { adminDb } from '@/lib/firebase/admin'
 
-export const JOB_KINDS = ['sync-library', 'warm-thumbnails', 'collection-zip', 'press-kit'] as const
+export const JOB_KINDS = ['sync-library', 'warm-thumbnails'] as const
 
 export type JobKind = (typeof JOB_KINDS)[number]
 export type JobStatus = 'queued' | 'running' | 'done' | 'error'
@@ -43,8 +43,7 @@ export async function enqueueJob(input: {
   warmCursor?: number
 }): Promise<string> {
   const db = adminDb()
-  const fixed = input.kind === 'collection-zip' || input.kind === 'press-kit' ? '' : `${input.kind}_${input.folderId}`
-  const ref = fixed ? db.collection('jobs').doc(fixed) : db.collection('jobs').doc()
+  const ref = db.collection('jobs').doc(`${input.kind}_${input.folderId}`)
 
   const payload = {
     kind: input.kind,
@@ -61,11 +60,6 @@ export async function enqueueJob(input: {
     warmCursor: typeof input.warmCursor === 'number' && input.warmCursor >= 0 ? input.warmCursor : 0,
     error: '',
     filePath: '',
-  }
-
-  if (!fixed) {
-    await ref.set(payload)
-    return ref.id
   }
 
   await db.runTransaction(async (tx) => {
@@ -130,6 +124,15 @@ export async function claimSpecificJob(id: string): Promise<JobRecord | null> {
     const isQueuedReady = status === 'queued' && runAt <= now
     const isExpiredRunning = status === 'running' && leaseUntil <= now
     if (!isQueuedReady && !isExpiredRunning) return null
+    if (!isJobKind(snap.get('kind'))) {
+      tx.update(snap.ref, {
+        status: 'error',
+        error: 'That job is no longer supported.',
+        leaseUntil: 0,
+        leaseToken: '',
+      })
+      return null
+    }
     const attempts = numberField(snap.get('attempts'))
     if (attempts >= MAX_ATTEMPTS) {
       tx.update(snap.ref, {

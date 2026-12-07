@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { completeAdminUpload } from '@/lib/admin/uploads'
 import { parseCompleteUploadRequest } from '@/lib/admin/upload-validation'
 import { requireAdmin } from '@/lib/auth/admin'
+import { reportError } from '@/lib/observe'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
     const savedId = await completeAdminUpload(admin.uid, parsed.ticket, parsed.fileId, parsed.frames)
     return NextResponse.json({ ok: true, fileId: savedId })
   } catch (error) {
+    reportError('uploads.complete', error)
     const message = error instanceof Error ? error.message : ''
     return NextResponse.json(
       { error: message && message.length <= 180 ? message : 'The file could not be saved to Drive.' },

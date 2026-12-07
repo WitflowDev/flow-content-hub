@@ -1,9 +1,11 @@
 'use server'
 
+import type { DocumentReference } from 'firebase-admin/firestore'
 import { companyFolderName, createClientDriveFolder, ownerAccessConfigured } from '@/lib/drive/owner'
 import { adminDb } from '@/lib/firebase/admin'
 import { getSessionUser } from '@/lib/firebase/session'
 import { syncAccountNotices } from '@/lib/notifications/sync'
+import { reportError } from '@/lib/observe'
 
 type RegisterResult = { status: 'session' } | { status: 'error'; message: string }
 
@@ -45,18 +47,24 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
     return { status: 'error', message: 'Your account is still being set up. Try again in a moment.' }
   }
 
+  if (!ownerAccessConfigured()) {
+    await releaseProvisionLock(ref)
+    reportError('register.folder', new Error('Google Drive owner access is not configured.'))
+    return { status: 'error', message: 'Your content folder could not be created. Try again in a moment.' }
+  }
+
   let driveFolderId = ''
-  if (ownerAccessConfigured()) {
-    try {
-      driveFolderId = (await createClientDriveFolder(companyName)).id
-    } catch (error) {
-      await ref.set({ folderProvisioningUntil: 0 }, { merge: true }).catch(() => undefined)
-      const message = error instanceof Error ? error.message : 'The client folder could not be created.'
-      console.error(message)
-      return { status: 'error', message: 'Your content folder could not be created. Try again in a moment.' }
-    }
-  } else {
-    console.error('Google Drive owner access is not configured.')
+  try {
+    driveFolderId = (await createClientDriveFolder(companyName)).id
+  } catch (error) {
+    await releaseProvisionLock(ref)
+    reportError('register.folder', error)
+    return { status: 'error', message: 'Your content folder could not be created. Try again in a moment.' }
+  }
+  if (!driveFolderId) {
+    await releaseProvisionLock(ref)
+    reportError('register.folder', new Error('Google Drive did not return a client folder.'))
+    return { status: 'error', message: 'Your content folder could not be created. Try again in a moment.' }
   }
 
   try {
@@ -92,6 +100,10 @@ export async function registerAccount(details: SignupDetails): Promise<RegisterR
   }
 
   return { status: 'session' }
+}
+
+async function releaseProvisionLock(ref: DocumentReference): Promise<void> {
+  await ref.set({ folderProvisioningUntil: 0 }, { merge: true }).catch(() => undefined)
 }
 
 function validateSignupDetails(

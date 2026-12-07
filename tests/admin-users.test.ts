@@ -3,6 +3,7 @@ import { createAdminUser, deleteAdminUser, updateAdminUser } from '@/lib/admin/u
 import { requireAdmin } from '@/lib/auth/admin'
 import { createClientDriveFolder, ownerAccessConfigured, trashOwnedItem } from '@/lib/drive/owner'
 import { adminAuth, adminDb } from '@/lib/firebase/admin'
+import { reportError } from '@/lib/observe'
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/auth/admin', () => ({
@@ -17,6 +18,9 @@ vi.mock('@/lib/drive/owner', () => ({
 vi.mock('@/lib/firebase/admin', () => ({
   adminAuth: vi.fn(),
   adminDb: vi.fn(),
+}))
+vi.mock('@/lib/observe', () => ({
+  reportError: vi.fn(),
 }))
 
 type DocData = Record<string, unknown>
@@ -298,6 +302,42 @@ test('updateAdminUser restores adminCount when Firebase Auth update fails', asyn
   expect(result.ok).toBe(false)
   expect(store.get(`users/${ADMIN_2}`)?.role).toBe('admin')
   expect(store.get('system/admin_guard')?.adminCount).toBe(2)
+})
+
+test('updateAdminUser reports an error when existing sessions cannot be signed out', async () => {
+  const { db } = createInMemoryFirestore({
+    [`users/${ADMIN_1}`]: { email: 'admin1@example.com', role: 'admin', name: 'A1', companyName: '' },
+    [`users/${ADMIN_2}`]: {
+      email: 'admin2@example.com',
+      role: 'admin',
+      name: 'A2',
+      companyName: '',
+      driveFolderId: '',
+    },
+  })
+  vi.mocked(adminDb).mockReturnValue(db as unknown as ReturnType<typeof adminDb>)
+  vi.mocked(adminAuth).mockReturnValue({
+    getUser: vi.fn().mockResolvedValue({ uid: ADMIN_2 }),
+    updateUser: vi.fn().mockResolvedValue({}),
+    revokeRefreshTokens: vi.fn().mockRejectedValue(new Error('revoke failed')),
+  } as unknown as ReturnType<typeof adminAuth>)
+
+  const result = await updateAdminUser({
+    id: ADMIN_2,
+    name: 'A2',
+    email: 'admin2@example.com',
+    companyName: '',
+    role: 'admin',
+    password: 'new-password-1',
+    interfaceTheme: 'studio',
+    flowLogo: 'black',
+    themeColors: TEST_THEME_COLORS,
+  })
+  expect(result).toEqual({
+    ok: false,
+    message: 'The account was updated, but existing sessions could not be signed out.',
+  })
+  expect(reportError).toHaveBeenCalledWith('admin.revoke', expect.any(Error))
 })
 
 test('deleteAdminUser removes related Firestore data and does not trash the Drive folder', async () => {

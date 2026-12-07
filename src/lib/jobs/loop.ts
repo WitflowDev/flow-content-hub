@@ -4,8 +4,6 @@ import { reportError } from '@/lib/observe'
 import { claimJob, claimSpecificJob, completeJob, CRON_TIME_BUDGET_MS, enqueueJob, failJob, requeueJob, type JobRecord } from '@/lib/jobs/queue'
 import { createJobPace, JobYield, type JobPace, withinJobBudget } from '@/lib/jobs/pace'
 import { warmFolderThumbnails } from '@/lib/jobs/warm'
-import { buildPressKit } from '@/lib/jobs/press-kit'
-import { buildCollectionZip } from '@/lib/jobs/zip'
 
 let started = false
 let draining = false
@@ -148,10 +146,6 @@ async function runJob(
       const warmed = await warmFolderThumbnails(job.folderId, job.warmCursor, pace)
       return { filePath: '', requeue: warmed.more, warmCursor: warmed.nextCursor }
     }
-    case 'collection-zip':
-      return { filePath: await buildCollectionZip(job.id, job.folderId, job.fileIds, { leaseToken: job.leaseToken, pace }) }
-    case 'press-kit':
-      return { filePath: await buildPressKit(job.id, job.folderId, job.fileIds[0] ?? '') }
     default: {
       const unexpected: never = job.kind
       throw new Error(`Unknown job ${unexpected}`)

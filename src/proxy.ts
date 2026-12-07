@@ -60,9 +60,22 @@ async function sessionUser(token: string | undefined): Promise<SessionStamp | nu
     return { uid: decoded.uid, email: decoded.email ?? null }
   } catch (error) {
     recordMetric('auth.rejected')
-    reportError('auth.session', error)
+    if (!isExpectedSessionFailure(error)) reportError('auth.session', error)
     return null
   }
+}
+
+const EXPECTED_SESSION_FAILURES = new Set([
+  'auth/session-cookie-expired',
+  'auth/session-cookie-revoked',
+  'auth/argument-error',
+])
+
+function isExpectedSessionFailure(error: unknown): boolean {
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+    return EXPECTED_SESSION_FAILURES.has(error.code)
+  }
+  return error instanceof Error && EXPECTED_SESSION_FAILURES.has(error.message)
 }
 
 function continueWithUser(request: NextRequest, user: SessionStamp | null) {

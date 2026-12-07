@@ -10,6 +10,7 @@ import { requireAdmin } from '@/lib/auth/admin'
 import { purgeAccountData } from '@/lib/admin/account-cleanup'
 import { companyFolderName, createClientDriveFolder, ownerAccessConfigured, trashOwnedItem } from '@/lib/drive/owner'
 import { adminAuth, adminDb } from '@/lib/firebase/admin'
+import { reportError } from '@/lib/observe'
 import { readStoredPalette, type ThemePalette } from '@/lib/theme-palette'
 
 type UserInput = {
@@ -213,7 +214,12 @@ export async function updateAdminUser(input: UserInput & { id: string }): Promis
   }
 
   if ((txResult.wasAdmin && saved.role !== 'admin') || saved.password) {
-    await adminAuth().revokeRefreshTokens(id).catch(() => undefined)
+    try {
+      await adminAuth().revokeRefreshTokens(id)
+    } catch (error) {
+      reportError('admin.revoke', error)
+      return { ok: false, message: 'The account was updated, but existing sessions could not be signed out.' }
+    }
   }
   return { ok: true }
 }

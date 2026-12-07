@@ -26,12 +26,6 @@ vi.mock('@/lib/drive/library', () => ({
 vi.mock('@/lib/jobs/warm', () => ({
   warmFolderThumbnails: vi.fn().mockResolvedValue({ more: false, nextCursor: 0 }),
 }))
-vi.mock('@/lib/jobs/press-kit', () => ({
-  buildPressKit: vi.fn().mockResolvedValue('/tmp/press-kit.zip'),
-}))
-vi.mock('@/lib/jobs/zip', () => ({
-  buildCollectionZip: vi.fn().mockResolvedValue('/tmp/collection.zip'),
-}))
 
 type DocData = Record<string, unknown>
 

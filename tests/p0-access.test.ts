@@ -4,14 +4,12 @@ import { GET as downloadFileGet } from '@/app/api/drive/files/[fileId]/route'
 import { GET as previewGet } from '@/app/api/drive/files/[fileId]/preview/route'
 import { GET as thumbGet } from '@/app/api/drive/files/[fileId]/thumbnail/route'
 import { POST as downloadZipPost } from '@/app/api/drive/download-zip/route'
-import { GET as pressKitGet, POST as pressKitPost } from '@/app/api/drive/press-kit/route'
-import { POST as legacyZipsPost } from '@/app/api/drive/zips/route'
+import { GET as pressKitGet } from '@/app/api/drive/press-kit/route'
 import { downloadClientFile, prepareClientZipEntries } from '@/lib/drive/client'
 import { readCollectionRecords } from '@/lib/drive/publish'
 import { driveFolderForCurrentUser } from '@/lib/drive/resolve'
 import { readAssetCopy } from '@/lib/drive/tags'
 import { getFastSessionUser, getSessionUser } from '@/lib/firebase/session'
-import { enqueueJob } from '@/lib/jobs/queue'
 import { readLibraryIndex, readStoredThumb } from '@/lib/library-index/store'
 import { readPreviewTarget } from '@/lib/preview'
 
@@ -75,7 +73,7 @@ beforeEach(() => {
   vi.mocked(readStoredThumb).mockResolvedValue(null)
 })
 
-test('blocks individual download, ZIP, legacy ZIP and press-kit when library index is missing (fail-closed)', async () => {
+test('blocks individual download, ZIP and press-kit when library index is missing (fail-closed)', async () => {
   vi.mocked(readLibraryIndex).mockResolvedValue(null)
 
   const fileRes = await downloadFileGet(new Request(`http://localhost/api/drive/files/${FILE_ID_1}`), {
@@ -94,27 +92,8 @@ test('blocks individual download, ZIP, legacy ZIP and press-kit when library ind
   expect(zipRes.status).toBe(404)
   expect(prepareClientZipEntries).not.toHaveBeenCalled()
 
-  const legacyRes = await legacyZipsPost(
-    new Request('http://localhost/api/drive/zips', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileIds: [FILE_ID_1, FILE_ID_2] }),
-    }),
-  )
-  expect(legacyRes.status).toBe(404)
-  expect(enqueueJob).not.toHaveBeenCalled()
-
   const pressGetRes = await pressKitGet(new Request(`http://localhost/api/drive/press-kit?fileId=${FILE_ID_1}`))
   expect(pressGetRes.status).toBe(404)
-
-  const pressPostRes = await pressKitPost(
-    new Request('http://localhost/api/drive/press-kit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileId: FILE_ID_1 }),
-    }),
-  )
-  expect(pressPostRes.status).toBe(404)
 })
 
 test('blocks draft collection and embargoed asset even when stale index still lists them, including 304', async () => {
