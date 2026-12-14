@@ -3,7 +3,7 @@
   min-height: 100dvh;
   background: #fff;
   color: var(--text);
-  font-family: Inter, "Segoe UI", Arial, sans-serif;
+  font-family: var(--font-poppins), "Segoe UI", Arial, sans-serif;
 }
 .day-landing .skip-link {position:absolute;left:12px;top:-90px;background:#fff;color:#121217;border:2px solid var(--flow);border-radius:10px;padding:10px 16px;z-index:100}
 .day-landing .skip-link:focus {top:12px}

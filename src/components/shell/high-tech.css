@@ -21,7 +21,7 @@
   --sidebar: 240px;
   --radius: 6px;
   --radius-sm: 4px;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-poppins), "Segoe UI", sans-serif;
   font-weight: 400;
   scrollbar-color: #242428 #0b0b0c;
   color-scheme: dark;
@@ -76,7 +76,7 @@
   border-radius:4px;
   background:transparent;
   color:var(--muted);
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-size:13px;
   font-weight:500;
   letter-spacing:0;
@@ -174,7 +174,7 @@
 .theme-high-tech .collection-heading h1,
 .theme-high-tech .tech-hero h1,
 .theme-high-tech .section-head h2 {
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-weight:600;
   letter-spacing:-.02em;
   text-transform:none;
@@ -190,7 +190,7 @@
 .theme-high-tech .section-head h2 {font-size:16px;margin:4px 0 0}
 .theme-high-tech .page-title p,
 .theme-high-tech .page-head {
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
 }
 .theme-high-tech .page-title p {
   margin-top:6px;
@@ -233,7 +233,7 @@
   color:var(--text);
   border:1px solid var(--line);
   box-shadow:none;
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-size:12px;
   font-weight:500;
   letter-spacing:0;
@@ -306,7 +306,7 @@
   gap:8px;
   margin:0 0 4px;
   color:var(--text);
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-size:12px;
   font-weight:500;
   letter-spacing:0;
@@ -324,7 +324,7 @@
 .theme-high-tech .svc-intro,
 .theme-high-tech .svc-legend {
   color:var(--muted);
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-size:11px;
   letter-spacing:0;
   text-transform:none;
@@ -338,7 +338,7 @@
   background:var(--text);
   color:var(--on-text);
   border-radius:4px;
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-size:12px;
   font-weight:500;
   letter-spacing:0;
@@ -396,7 +396,7 @@
 .theme-high-tech .media-card-title,
 .theme-high-tech .collection-body h3 {
   color:var(--text);
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-size:12px;
   font-weight:500;
   letter-spacing:0;
@@ -417,7 +417,7 @@
 .theme-high-tech .collection-body p {
   margin-top:8px;
   color:var(--muted);
-  font-family:Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", sans-serif;
   font-size:12px;
   font-weight:400;
   letter-spacing:0;
@@ -519,7 +519,7 @@
   max-width:640px;
   letter-spacing:0;
   text-transform:none;
-  font-family:Inter, "Segoe UI", Arial, sans-serif;
+  font-family:var(--font-poppins), "Segoe UI", Arial, sans-serif;
   font-size:13px;
   line-height:1.5;
   color:var(--muted);

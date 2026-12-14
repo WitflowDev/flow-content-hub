@@ -20,7 +20,7 @@
   --shadow-sm: none;
   --radius: 0;
   --radius-sm: 0;
-  font-family: "Helvetica Neue", Helvetica, Inter, Arial, sans-serif;
+  font-family: "Helvetica Neue", Helvetica, var(--font-poppins), Arial, sans-serif;
   scrollbar-color: #e2e2e2 #ffffff;
   color-scheme: light;
 }
