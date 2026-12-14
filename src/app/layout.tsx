@@ -1,8 +1,16 @@
 import type { Metadata, Viewport } from 'next'
 import type { ReactNode } from 'react'
+import { Poppins } from 'next/font/google'
 import { AppStateProvider } from '@/state/AppState'
 import '../../styles.css'
 import '../components/screens/day-landing.css'
+
+const poppins = Poppins({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  display: 'swap',
+  variable: '--font-poppins',
+})
 
 export const metadata: Metadata = {
   title: 'Flow Content Hub',
@@ -23,7 +31,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" data-scroll-behavior="smooth">
+    <html lang="en" data-scroll-behavior="smooth" className={poppins.variable}>
       <body>
         <AppStateProvider>{children}</AppStateProvider>
       </body>
