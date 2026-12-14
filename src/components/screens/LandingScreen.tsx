@@ -8,7 +8,7 @@ import { LOGO_BLACK, Logo } from '@/components/shell/Logo'
 import { contentDayPlans as plans, type ContentDayPlanId as PlanId } from '@/lib/content-day'
 import { useDialog } from '@/lib/use-dialog'
 
-type Lightbox = { src: string; title: string }
+type ShotId = 'library' | 'collections' | 'guides'
 
 const socials = [
   {
@@ -33,10 +33,10 @@ const socials = [
   },
 ]
 
-const shots = {
-  filters: { src: '/assets/tutorials/filters.png', title: 'Content library' },
-  collections: { src: '/assets/tutorials/collections.png', title: 'Collections by project' },
-  guides: { src: '/assets/tutorials/reels.png', title: 'Guides and tips' },
+const shots: Record<ShotId, { title: string; view: 'content' | 'collections' | 'guides'; openId: string }> = {
+  library: { title: 'Content library', view: 'content', openId: '' },
+  collections: { title: 'Collections by project', view: 'collections', openId: '' },
+  guides: { title: 'Guides and tips', view: 'content', openId: 'reel' },
 }
 
 function prefersReducedMotion(): boolean {
@@ -107,7 +107,7 @@ function DeferredHubPreview() {
       onPointerEnter={() => setInteractive(true)}
       onFocus={() => setInteractive(true)}
     >
-      <img src={shots.filters.src} alt="Flow Content Hub preview" decoding="async" />
+      <HubPreview staticPreview />
       <button type="button" className="btn btn-primary hub-preview-launch" onClick={() => setInteractive(true)}>
         Explore interactive preview
       </button>
@@ -165,10 +165,40 @@ function Arrow() {
   )
 }
 
+function FeatureShot({
+  id,
+  kicker,
+  text,
+  onOpen,
+}: {
+  id: ShotId
+  kicker: string
+  text: string
+  onOpen: (id: ShotId) => void
+}) {
+  const shot = shots[id]
+  return (
+    <article className="feature-card">
+      <div className="feature-visual">
+        <div className="feature-shot">
+          <HubPreview staticPreview initialView={shot.view} initialOpenId={shot.openId} />
+        </div>
+      </div>
+      <div className="feature-caption">
+        <div>
+          <strong>{kicker}</strong>
+          <span>{text}</span>
+        </div>
+      </div>
+      <button type="button" className="feature-open" aria-label={`${kicker}. ${text}`} onClick={() => onOpen(id)} />
+    </article>
+  )
+}
+
 export function LandingScreen() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [plan, setPlan] = useState<PlanId>('quarterly')
-  const [lightbox, setLightbox] = useState<Lightbox | null>(null)
+  const [lightbox, setLightbox] = useState<ShotId | null>(null)
   const lightboxRef = useDialog<HTMLDivElement>(lightbox !== null, () => setLightbox(null), false)
 
   useEffect(() => {
@@ -279,39 +309,9 @@ export function LandingScreen() {
             <p>A visual library. Everything where you expect to find it.</p>
           </div>
           <div className="feature-grid">
-            <button type="button" className="feature-card" onClick={() => setLightbox(shots.filters)}>
-              <div className="feature-visual">
-                <img src={shots.filters.src} alt="Grid of videos and photographs in the Hub library" loading="lazy" decoding="async" />
-              </div>
-              <div className="feature-caption">
-                <div>
-                  <strong>Library</strong>
-                  <span>Find, filter and download.</span>
-                </div>
-              </div>
-            </button>
-            <button type="button" className="feature-card" onClick={() => setLightbox(shots.collections)}>
-              <div className="feature-visual">
-                <img src={shots.collections.src} alt="Collections with files grouped by project" loading="lazy" decoding="async" />
-              </div>
-              <div className="feature-caption">
-                <div>
-                  <strong>Collections</strong>
-                  <span>Each session in its own place.</span>
-                </div>
-              </div>
-            </button>
-            <button type="button" className="feature-card" onClick={() => setLightbox(shots.guides)}>
-              <div className="feature-visual">
-                <img src={shots.guides.src} alt="A video page in the Hub with suggested use and download" loading="lazy" decoding="async" />
-              </div>
-              <div className="feature-caption">
-                <div>
-                  <strong>Guides and tips</strong>
-                  <span>Visual help, kept simple.</span>
-                </div>
-              </div>
-            </button>
+            <FeatureShot id="library" onOpen={setLightbox} kicker="Library" text="Find, filter and download." />
+            <FeatureShot id="collections" onOpen={setLightbox} kicker="Collections" text="Each session in its own place." />
+            <FeatureShot id="guides" onOpen={setLightbox} kicker="Guides and tips" text="Visual help, kept simple." />
           </div>
         </section>
 
@@ -568,14 +568,16 @@ export function LandingScreen() {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="dialog-head">
-              <strong>{lightbox.title}</strong>
+              <strong>{shots[lightbox].title}</strong>
               <button type="button" aria-label="Close preview" onClick={() => setLightbox(null)}>
                 <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
                   <path d="m6 6 12 12M18 6 6 18" />
                 </svg>
               </button>
             </div>
-            <img src={lightbox.src} alt={lightbox.title} />
+            <div className="image-panel-preview">
+              <HubPreview staticPreview initialView={shots[lightbox].view} initialOpenId={shots[lightbox].openId} />
+            </div>
           </div>
         </div>
       ) : null}

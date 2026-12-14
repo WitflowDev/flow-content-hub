@@ -51,7 +51,7 @@
 .day-landing .hub-preview {display:grid;grid-template-columns:156px minmax(0,1fr);height:520px;background:#f7f7fa;color:#17171c;text-align:left}
 .day-landing .hub-preview-facade {position:relative;height:520px;background:#f7f7fa;overflow:hidden;display:grid;place-items:center}
 .day-landing .hub-preview-facade img {width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
-.day-landing .hub-preview-launch {position:absolute;bottom:18px;right:18px;box-shadow:var(--shadow)}
+.day-landing .hub-preview-launch {position:absolute;z-index:2;bottom:18px;right:18px;box-shadow:var(--shadow)}
 .day-landing .hub-rail {display:flex;flex-direction:column;min-height:0;padding:14px 10px 12px;background:linear-gradient(180deg,#fff 0%,#fcfcfe 100%);border-right:1px solid var(--line)}
 .day-landing .hub-brand {border:0;background:none;padding:0 6px 4px;width:118px;text-align:left}
 .day-landing .hub-brand .flow-logo {width:100%}
@@ -164,10 +164,13 @@
   .day-landing .hub-frame.is-shaped {align-self:center;margin-inline:auto;max-height:220px}
 }
 .day-landing .feature-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.day-landing .feature-card {padding:0;border:1px solid var(--line);border-radius:16px;background:#fff;overflow:hidden;min-width:0;text-align:left;transition:transform .15s ease,box-shadow .15s ease}
+.day-landing .feature-card {position:relative;padding:0;border:1px solid var(--line);border-radius:16px;background:#fff;overflow:hidden;min-width:0;text-align:left;transition:transform .15s ease,box-shadow .15s ease}
 .day-landing .feature-card:hover {transform:translateY(-2px);box-shadow:var(--shadow-sm)}
-.day-landing .feature-visual {height:193px;background:#faf9fd;border-bottom:1px solid var(--line);overflow:hidden}
-.day-landing .feature-visual img {width:100%;height:100%;object-fit:cover;object-position:top left}
+.day-landing .feature-visual {position:relative;height:193px;background:#f7f7fa;border-bottom:1px solid var(--line);overflow:hidden;container-type:inline-size}
+.day-landing .feature-shot {position:absolute;top:0;left:0;width:1440px;height:810px;transform-origin:top left;transform:scale(calc(100cqw / 1440px));container-type:inline-size;pointer-events:none}
+.day-landing .feature-shot .hub-preview {width:1440px;height:810px}
+.day-landing .feature-open {position:absolute;inset:0;z-index:2;border:0;padding:0;background:transparent;cursor:pointer}
+.day-landing .hub-preview-facade .hub-preview {width:100%;height:100%}
 .day-landing .feature-caption {padding:14px 16px 16px;display:flex;justify-content:space-between;align-items:center;gap:14px}
 .day-landing .feature-caption strong {display:block;font-size:15px;letter-spacing:-.02em;margin:0 0 5px}
 .day-landing .feature-caption span {display:block;color:var(--muted);font-size:11.5px}
@@ -317,6 +320,8 @@
 .day-landing .dialog-head {height:48px;padding:0 16px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);font-size:13px}
 .day-landing .dialog-head button {width:31px;height:31px;background:#f3f3f7;color:#55576b;border:0;border-radius:8px;padding:7px}
 .day-landing .image-panel img {width:100%;max-height:calc(91vh - 48px);height:auto;object-fit:contain;background:#fafafd}
+.day-landing .image-panel-preview {height:min(720px,calc(91vh - 48px));background:#f7f7fa}
+.day-landing .image-panel-preview .hub-preview {width:100%;height:100%}
 @media (max-width:1100px) {
   .day-landing .container,.day-landing .landing-foot {width:min(calc(100% - 44px),1224px)}
   .day-landing .hero {grid-template-columns:minmax(300px,.8fr) minmax(0,1.2fr);gap:26px;padding-top:36px}
