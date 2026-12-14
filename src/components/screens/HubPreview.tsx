@@ -200,14 +200,22 @@ function sortItems(items: PreviewItem[], mode: SortMode): PreviewItem[] {
   }
 }
 
-export function HubPreview() {
-  const [view, setView] = useState<HubView>('home')
+export function HubPreview({
+  initialView = 'home',
+  initialOpenId = '',
+  staticPreview = false,
+}: {
+  initialView?: HubView
+  initialOpenId?: string
+  staticPreview?: boolean
+}) {
+  const [view, setView] = useState<HubView>(initialView)
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KindFilter>('All')
   const [collection, setCollection] = useState('')
   const [sort, setSort] = useState<SortMode>('Newest')
   const [board, setBoard] = useState<Board>('grid')
-  const [openId, setOpenId] = useState('')
+  const [openId, setOpenId] = useState(initialOpenId)
   const [format, setFormat] = useState<'' | PreviewFormat>('')
   const [guideId, setGuideId] = useState('')
   const [notice, setNotice] = useState('')
@@ -260,11 +268,15 @@ export function HubPreview() {
   }
 
   return (
-    <div className={menuOpen ? 'hub-preview menu-open' : 'hub-preview'}>
+    <div
+      className={menuOpen ? 'hub-preview menu-open' : 'hub-preview'}
+      inert={staticPreview ? true : undefined}
+      aria-hidden={staticPreview ? true : undefined}
+    >
       <button type="button" className="hub-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />
       <aside className="hub-rail">
         <button type="button" className="hub-brand" onClick={() => go('home')} aria-label="Home">
-          <Logo />
+          <Logo loading={staticPreview ? 'lazy' : undefined} decoding={staticPreview ? 'async' : undefined} />
         </button>
         <nav className="hub-nav" aria-label="Preview navigation">
           {NAV.map((item) => (
@@ -322,7 +334,15 @@ export function HubPreview() {
         </div>
         <div className="hub-page">
           {open ? (
-            <AssetPreview item={open} format={format} notice={notice} onFormat={setFormat} onBack={() => setOpenId('')} onNotice={setNotice} />
+            <AssetPreview
+              item={open}
+              format={format}
+              notice={notice}
+              still={staticPreview}
+              onFormat={setFormat}
+              onBack={() => setOpenId('')}
+              onNotice={setNotice}
+            />
           ) : guide ? (
             <GuidePreview
               title={guide.title}
@@ -608,6 +628,7 @@ function AssetPreview({
   item,
   format,
   notice,
+  still = false,
   onFormat,
   onBack,
   onNotice,
@@ -615,6 +636,7 @@ function AssetPreview({
   item: PreviewItem
   format: '' | PreviewFormat
   notice: string
+  still?: boolean
   onFormat: (format: '' | PreviewFormat) => void
   onBack: () => void
   onNotice: (message: string) => void
@@ -630,10 +652,16 @@ function AssetPreview({
           className={ratio ? 'hub-frame is-shaped' : 'hub-frame'}
           style={ratio ? { ['--frame-ratio' as string]: String(ratio) } : undefined}
         >
-          {item.video ? (
+          {item.video && !still ? (
             <video controls playsInline preload="metadata" poster={item.src} src={item.video} aria-label={item.title} />
           ) : (
-            <img src={item.src} alt={item.title} style={{ objectPosition: item.position }} />
+            <img
+              src={item.src}
+              alt={item.title}
+              loading={still ? 'lazy' : undefined}
+              decoding={still ? 'async' : undefined}
+              style={{ objectPosition: item.position }}
+            />
           )}
         </div>
         {item.kind === 'Photography' ? (
