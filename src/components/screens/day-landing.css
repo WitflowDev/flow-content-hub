@@ -122,8 +122,8 @@
 .day-landing .hub-collections,.day-landing .hub-guides {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .day-landing .hub-collection,.day-landing .hub-guide {border:1px solid var(--line);background:#fff;border-radius:12px;padding:0 0 8px;text-align:left;overflow:hidden;min-width:0}
 .day-landing .hub-mosaic,.day-landing .hub-guide > span {position:relative;display:grid;aspect-ratio:1.5/1;overflow:hidden;background:#f2f2f5}
-.day-landing .hub-mosaic picture,.day-landing .hub-guide picture,.day-landing .hub-thumb picture,.day-landing .hub-frame picture,.day-landing .day-image picture {width:100%;height:100%;min-width:0;min-height:0}
-.day-landing .hub-mosaic img,.day-landing .hub-guide img {width:100%;height:100%;object-fit:cover}
+.day-landing .hub-mosaic picture,.day-landing .hub-guide picture,.day-landing .hub-thumb picture,.day-landing .hub-frame picture,.day-landing .day-image picture {position:relative;width:100%;height:100%;min-width:0;min-height:0}
+.day-landing .hub-mosaic img,.day-landing .hub-guide img,.day-landing .hub-thumb img {position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover}
 .day-landing .hub-mosaic.mosaic-1 {grid-template-rows:1fr}
 .day-landing .hub-mosaic.mosaic-2,.day-landing .hub-mosaic.mosaic-4 {grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
 .day-landing .hub-mosaic.mosaic-2 {grid-template-rows:1fr}
@@ -168,7 +168,7 @@
   .day-landing .hub-nav button {position:static;padding:7px 8px}
   .day-landing .hub-nav button span {position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto}
   .day-landing .hub-talk {display:block}
-  .day-landing .hub-collections,.day-landing .hub-guides,.day-landing .hub-asset,.day-landing .hub-day {grid-template-columns:1fr}
+  .day-landing .hub-collections,.day-landing .hub-guides,.day-landing .hub-asset,.day-landing .hub-day,.day-landing .hub-grid {grid-template-columns:1fr}
   .day-landing .hub-frame.is-shaped {align-self:center;margin-inline:auto;max-height:220px}
 }
 .day-landing .feature-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
@@ -366,7 +366,10 @@
 .preview-zoom-root {display:contents}
 @media (max-width:650px) {
   .day-landing .image-dialog {padding:max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom))}
-  .day-landing .image-panel-preview {zoom:min(calc((100vw - 16px) / 1440px),calc((100dvh - 16px - 48px) / 810px))}
+  .day-landing .image-panel {width:100%;height:100%}
+  .day-landing .dialog-head button {width:28px;height:28px;padding:6px}
+  .day-landing .image-panel-preview {zoom:1;width:100%;height:auto;flex:1;min-height:0;container-type:inline-size}
+  .day-landing .image-panel-preview .hub-preview {width:100%;height:100%;max-width:100%}
   .day-landing {--header:66px}
   .day-landing .container,.day-landing .landing-foot {width:calc(100% - 32px)}
   .day-landing .brand img {width:112px}
