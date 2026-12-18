@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { ResponsiveImage } from '@/components/media/ResponsiveImage'
 import { VideoCaptions } from '@/components/media/VideoCaptions'
 import { HubPreview } from '@/components/screens/HubPreview'
-import { Logo } from '@/components/shell/Logo'
+import { LOGO_BLACK, Logo } from '@/components/shell/Logo'
 import { contentDayPlans as plans, type ContentDayPlanId as PlanId } from '@/lib/content-day'
 import { useDialog } from '@/lib/use-dialog'
 
@@ -239,6 +240,9 @@ export function LandingScreen() {
             <Logo loading="eager" />
           </a>
           <nav className={menuOpen ? 'header-nav open' : 'header-nav'} aria-label="Main">
+            <a className="menu-brand" href="#topo" onClick={closeMenu} aria-label="Flow Productions home">
+              <ResponsiveImage src={LOGO_BLACK} alt="" sizes="164px" />
+            </a>
             <a href="#plataforma" onClick={closeMenu}>
               The platform
             </a>
@@ -267,6 +271,7 @@ export function LandingScreen() {
             </svg>
           </button>
         </div>
+        {menuOpen ? <button type="button" className="menu-scrim" aria-label="Close menu" onClick={closeMenu} /> : null}
       </header>
 
       <main id="conteudo">
@@ -566,7 +571,9 @@ export function LandingScreen() {
         </div>
       </footer>
 
-      {lightbox ? (
+      {lightbox
+        ? createPortal(
+            <div className="day-landing preview-zoom-root">
         <div className="image-dialog" onClick={() => setLightbox(null)}>
           <div
             ref={lightboxRef}
@@ -590,7 +597,10 @@ export function LandingScreen() {
             </div>
           </div>
         </div>
-      ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   )
 }
