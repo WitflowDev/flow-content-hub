@@ -6,11 +6,12 @@ import { isServiceRequestStatus } from '@/lib/admin/types'
 import { ADMIN_USER_PAGE_SIZE, mapAdminUser } from '@/lib/admin/user-map'
 import { parseRole } from '@/lib/auth'
 import { isDriveFileId } from '@/lib/drive/client'
+import { clientLibraryBoardEntry } from '@/lib/drive/library'
 import { readCollectionRecords } from '@/lib/drive/publish'
 import { adminDb } from '@/lib/firebase/admin'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob } from '@/lib/jobs/queue'
-import { readLibraryIndexMeta, type LibraryAdminBoard } from '@/lib/library-index/store'
+import { readLibraryIndex, readLibraryIndexMeta, type LibraryAdminBoard } from '@/lib/library-index/store'
 import { reportError } from '@/lib/observe'
 
 const INDEX_READ_CONCURRENCY = 6
@@ -65,15 +66,24 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   }))
 
   const preparing = indexedReads.filter((entry) => !entry.meta?.board)
+  const libraryPending = indexedReads.filter(
+    (entry) => entry.meta?.board && !entry.meta.board.collections.some((col) => col.id === entry.account.driveFolderId),
+  )
   const preparingIds = new Set(preparing.map((entry) => entry.account.id))
-  if (preparing.length > 0) {
-    scheduleMissingSync(preparing.map((entry) => ({ uid: entry.account.id, folderId: entry.account.driveFolderId })))
+  const refreshTargets = [...preparing, ...libraryPending]
+  if (refreshTargets.length > 0) {
+    scheduleMissingSync(refreshTargets.map((entry) => ({ uid: entry.account.id, folderId: entry.account.driveFolderId })))
   }
 
+  const boards = await mapWithConcurrency(indexedReads, INDEX_READ_CONCURRENCY, async (entry) => ({
+    account: entry.account,
+    board: entry.meta?.board ? await withClientLibrary(entry.account.driveFolderId, entry.meta.board) : null,
+  }))
+
   const allCollectionIds: string[] = []
-  for (const entry of indexedReads) {
-    if (!entry.meta?.board) continue
-    for (const col of entry.meta.board.collections) allCollectionIds.push(col.id)
+  for (const entry of boards) {
+    if (!entry.board) continue
+    for (const col of entry.board.collections) allCollectionIds.push(col.id)
   }
   const records = await readCollectionRecords(allCollectionIds)
 
@@ -81,9 +91,9 @@ export async function loadAdminOverview(): Promise<AdminOverview> {
   let draftCollections = 0
   const collections: AdminCollectionRow[] = []
 
-  for (const entry of indexedReads) {
-    if (!entry.meta?.board) continue
-    const summary = summarizeBoard(entry.account, entry.meta.board, records)
+  for (const entry of boards) {
+    if (!entry.board) continue
+    const summary = summarizeBoard(entry.account, entry.board, records)
     publishedAssets += summary.publishedAssets
     draftCollections += summary.draftCollections
     collections.push(...summary.collections)
@@ -119,7 +129,23 @@ function summarizeBoard(
   records: Awaited<ReturnType<typeof readCollectionRecords>>,
 ): { publishedAssets: number; draftCollections: number; collections: AdminCollectionRow[] } {
   let draftCollections = 0
-  const rows: AdminCollectionRow[] = board.collections.map((col) => {
+  const rows: AdminCollectionRow[] = board.collections.flatMap((col) => {
+    if (col.id === account.driveFolderId) {
+      if (col.count === 0) return []
+      return {
+        id: col.id,
+        title: col.title,
+        count: col.count,
+        published: true,
+        accountId: account.id,
+        accountLabel: account.label,
+        clientFolderId: account.driveFolderId,
+        coverFileId: col.coverFileId || null,
+        coverVideo: col.coverVideo,
+        description: '',
+        tags: [],
+      }
+    }
     const record = records.get(col.id)
     const published = record ? record.published : col.published
     if (!published) draftCollections += 1
@@ -139,6 +165,13 @@ function summarizeBoard(
     }
   })
   return { publishedAssets: board.publishedAssets, draftCollections, collections: rows }
+}
+
+async function withClientLibrary(folderId: string, board: LibraryAdminBoard): Promise<LibraryAdminBoard> {
+  if (board.collections.some((col) => col.id === folderId)) return board
+  const indexed = await readLibraryIndex(folderId).catch(() => null)
+  if (!indexed) return board
+  return { ...board, collections: [clientLibraryBoardEntry(indexed.snapshot, folderId), ...board.collections] }
 }
 
 function scheduleMissingSync(targets: Array<{ uid: string; folderId: string }>): void {

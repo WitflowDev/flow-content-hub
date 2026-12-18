@@ -8,7 +8,13 @@ import { getSessionUser } from '@/lib/firebase/session'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob, readJob } from '@/lib/jobs/queue'
 import type { JobPace } from '@/lib/jobs/pace'
-import { readLibraryIndex, readLibraryIndexMeta, writeLibraryIndex, type LibraryAdminBoard } from '@/lib/library-index/store'
+import {
+  readLibraryIndex,
+  readLibraryIndexMeta,
+  writeLibraryIndex,
+  type LibraryAdminBoard,
+  type LibraryAdminCollection,
+} from '@/lib/library-index/store'
 import { recordMetric } from '@/lib/observe'
 import { embargoActive } from '@/lib/press'
 import { readPreviewTarget } from '@/lib/preview'
@@ -291,7 +297,34 @@ export async function loadAssetDetailLibrary(account: ViewedAccount, assetId: st
   }
 }
 
-export function buildLibraryAdminBoard(snapshot: LibrarySnapshot): LibraryAdminBoard {
+export function clientLibraryBoardEntry(snapshot: LibrarySnapshot, folderId: string): LibraryAdminCollection {
+  const loose = snapshot.items.filter(isLooseLibraryItem)
+  const cover = loose.find((item) => item.driveFileId) ?? loose[0]
+  const fromCover = cover?.driveFileId
+  const coverFileId =
+    typeof fromCover === 'string' && fromCover
+      ? fromCover
+      : cover?.id.startsWith('drive-')
+        ? cover.id.slice('drive-'.length)
+        : ''
+  return {
+    id: folderId,
+    title: 'Library',
+    count: loose.length,
+    published: true,
+    coverFileId,
+    coverVideo: cover?.type === 'Video',
+    description: '',
+    tags: [],
+  }
+}
+
+function isLooseLibraryItem(item: MediaItem): boolean {
+  if (item.collectionId !== undefined) return item.collectionId === ''
+  return item.collection === ''
+}
+
+export function buildLibraryAdminBoard(snapshot: LibrarySnapshot, folderId = ''): LibraryAdminBoard {
   const draftIds = new Set<string>()
   const draftTitles = new Set<string>()
   for (const col of snapshot.collections) {
@@ -309,7 +342,7 @@ export function buildLibraryAdminBoard(snapshot: LibrarySnapshot): LibraryAdminB
     if (!isDraft) publishedAssets += 1
   }
   const itemById = new Map(snapshot.items.map((item) => [item.id, item]))
-  const collections = snapshot.collections.slice(0, 200).map((col) => {
+  const named = snapshot.collections.slice(0, folderId ? 199 : 200).map((col) => {
     const chosenId = col.cover[0] ?? col.ids[0] ?? ''
     const coverItem = itemById.get(chosenId)
     const fromItem = coverItem?.driveFileId
@@ -330,13 +363,14 @@ export function buildLibraryAdminBoard(snapshot: LibrarySnapshot): LibraryAdminB
       tags: (col.tags ?? []).filter((tag) => typeof tag === 'string').slice(0, 12),
     }
   })
+  const collections = folderId ? [clientLibraryBoardEntry(snapshot, folderId), ...named] : named
   return { publishedAssets, collections }
 }
 
 export async function syncLibraryFolder(folderId: string, pace?: JobPace): Promise<{ completed: boolean }> {
   const snapshot = await buildSnapshot(folderId, true, pace)
   if (!snapshot) return { completed: false }
-  await writeLibraryIndex(folderId, snapshot, { adminBoard: buildLibraryAdminBoard(snapshot) })
+  await writeLibraryIndex(folderId, snapshot, { adminBoard: buildLibraryAdminBoard(snapshot, folderId) })
   return { completed: true }
 }
 

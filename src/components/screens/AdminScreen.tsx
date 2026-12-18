@@ -415,11 +415,13 @@ export function AdminScreen({
                 </small>
               </div>
               <span className={collection.published ? 'status published' : 'status'}>{collection.published ? 'Published' : 'Draft'}</span>
-              <CollectionMenu
-                collection={collection}
-                onPublished={(published) => onPublished(collection, published)}
-                onDelete={() => onDeleteCollection(collection)}
-              />
+              {collection.id === collection.clientFolderId ? null : (
+                <CollectionMenu
+                  collection={collection}
+                  onPublished={(published) => onPublished(collection, published)}
+                  onDelete={() => onDeleteCollection(collection)}
+                />
+              )}
             </div>
           ))}
         </section>

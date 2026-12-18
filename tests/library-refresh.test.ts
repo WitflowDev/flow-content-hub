@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { readFolderName } from '@/lib/drive/client'
-import { loadDriveLibrary, type LibrarySnapshot } from '@/lib/drive/library'
+import { buildLibraryAdminBoard, loadDriveLibrary, type LibrarySnapshot } from '@/lib/drive/library'
 import { drainJob } from '@/lib/jobs/loop'
 import { enqueueJob, readJob } from '@/lib/jobs/queue'
 import { readLibraryIndex } from '@/lib/library-index/store'
@@ -118,6 +118,55 @@ test('a transient Drive folder lookup stays preparing', async () => {
   const view = await loadDriveLibrary(USER_ID, 'client@example.com', FOLDER_ID, false)
   expect(view.hasFolder).toBe(true)
   expect(view.preparing).toBe(true)
+})
+
+test('the client library counts as a collection on the admin board', () => {
+  const snapshot: LibrarySnapshot = {
+    items: [
+      {
+        id: 'drive-loose1234567890',
+        title: 'Shore',
+        type: 'Photography',
+        file: 'shore.jpg',
+        size: '1 MB',
+        src: '',
+        channel: '',
+        orientation: 'Landscape',
+        collection: '',
+        collectionId: '',
+        position: '50% 50%',
+        description: '',
+        driveFileId: 'loose1234567890',
+      },
+      {
+        id: 'drive-nested123456789',
+        title: 'Launch',
+        type: 'Photography',
+        file: 'launch.jpg',
+        size: '1 MB',
+        src: '',
+        channel: '',
+        orientation: 'Landscape',
+        collection: 'Launch',
+        collectionId: 'collection123456',
+        position: '50% 50%',
+        description: '',
+        driveFileId: 'nested123456789',
+      },
+    ],
+    collections: [],
+    fileIds: ['loose1234567890', 'nested123456789'],
+    thumbs: {},
+  }
+  const board = buildLibraryAdminBoard(snapshot, FOLDER_ID)
+  expect(board.collections[0]).toMatchObject({
+    id: FOLDER_ID,
+    title: 'Library',
+    count: 1,
+    published: true,
+    coverFileId: 'loose1234567890',
+  })
+  expect(board.publishedAssets).toBe(2)
 })
 
 test('a missing Drive folder is not treated as preparing', async () => {
