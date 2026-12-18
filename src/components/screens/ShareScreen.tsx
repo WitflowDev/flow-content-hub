@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { InstagramCarousel } from '@/components/collections/InstagramCarousel'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 import { Logo } from '@/components/shell/Logo'
 import type { MediaItem } from '@/data/types'
 import { DOWNLOAD_FAILED, saveResponseFile } from '@/lib/downloadDriveFiles'
@@ -91,7 +92,7 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
           {collection.files.map((file) => (
             <button key={file.id} type="button" className="media-card share-card" onClick={() => setOpenId(file.id)}>
               <span className="thumb">
-                <img src={fileUrl(token, file.id, 'thumbnail')} alt="" loading="lazy" decoding="async" />
+                <img src={fileUrl(token, file.id, 'thumbnail')} alt="" width={162} height={100} loading="lazy" decoding="async" />
               </span>
               <span className="media-card-title">{file.title}</span>
             </button>
@@ -146,11 +147,15 @@ export function ShareScreen({ token, collection }: { token: string; collection: 
                   preload="metadata"
                   poster={fileUrl(token, open.id, 'thumbnail')}
                   src={fileUrl(token, open.id, 'stream')}
+                  width={1280}
+                  height={720}
                   onError={() => setVideoFailed(true)}
-                />
+                >
+                  <VideoCaptions />
+                </video>
               )
             ) : (
-              <img src={fileUrl(token, open.id, 'preview')} alt={open.title} />
+              <img src={fileUrl(token, open.id, 'preview')} alt={open.title} width={1280} height={720} />
             )}
             {open.description ? <p className="share-caption">{open.description}</p> : null}
             {downloadError ? (

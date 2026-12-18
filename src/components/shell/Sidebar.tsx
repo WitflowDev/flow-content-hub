@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { Icon } from '@/components/icons'
 import type { IconName } from '@/components/icons'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 import { ClientMark } from '@/components/shell/ClientMark'
 import { Logo } from '@/components/shell/Logo'
 import { ServiceMenu } from '@/components/shell/ServiceMenu'
@@ -162,7 +163,9 @@ function SidebarTower() {
     <div className="sidebar-gap" ref={gapRef}>
       {room && idleReady ? (
         <a className="sidebar-tower" href={FLOW_SITE} target="_blank" rel="noreferrer" aria-label="Flow Productions">
-          <video ref={videoRef} src={FLOW_VIDEO} muted loop playsInline autoPlay preload="metadata" />
+          <video ref={videoRef} src={FLOW_VIDEO} muted loop playsInline autoPlay preload="metadata" width={FLOW_VIDEO_WIDTH} height={FLOW_VIDEO_HEIGHT}>
+            <VideoCaptions src="/captions/video-flow.pt.vtt" />
+          </video>
         </a>
       ) : null}
     </div>

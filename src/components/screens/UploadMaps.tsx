@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 
 export type DraftMap = {
   id: string
@@ -86,7 +87,13 @@ export function UploadMaps({
                   className={place >= 0 ? 'upload-map-file on' : 'upload-map-file'}
                   onClick={() => toggle(map.id, index)}
                 >
-                  {preview.video ? <video src={preview.url} muted /> : <img src={preview.url} alt="" />}
+                  {preview.video ? (
+                    <video src={preview.url} muted playsInline width={96} height={96}>
+                      <VideoCaptions />
+                    </video>
+                  ) : (
+                    <img src={preview.url} alt="" width={96} height={96} />
+                  )}
                   {place >= 0 ? <b>{place + 1}</b> : null}
                 </button>
               )

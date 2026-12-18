@@ -1,0 +1,97 @@
+{
+  "/assets/guide_photos/camera_one.jpg": {
+    "width": 1080,
+    "height": 1350,
+    "widths": [
+      640,
+      1080
+    ]
+  },
+  "/assets/guide_photos/camera_outside_one.jpg": {
+    "width": 1638,
+    "height": 2048,
+    "widths": [
+      640,
+      1200
+    ]
+  },
+  "/assets/guide_photos/camera_two.jpg": {
+    "width": 1080,
+    "height": 1350,
+    "widths": [
+      640,
+      1080
+    ]
+  },
+  "/assets/guide_photos/drone_recording.jpg": {
+    "width": 1638,
+    "height": 2048,
+    "widths": [
+      640,
+      1200
+    ]
+  },
+  "/assets/guide_photos/on_computer_desk.jpg": {
+    "width": 1638,
+    "height": 2048,
+    "widths": [
+      640,
+      1200
+    ]
+  },
+  "/assets/guide_photos/presentation_one.jpg": {
+    "width": 1080,
+    "height": 1350,
+    "widths": [
+      640,
+      1080
+    ]
+  },
+  "/assets/guide_photos/recording_one.jpg": {
+    "width": 1638,
+    "height": 2048,
+    "widths": [
+      640,
+      1200
+    ]
+  },
+  "/assets/guide_photos/recording_two.jpg": {
+    "width": 1638,
+    "height": 2048,
+    "widths": [
+      640,
+      1200
+    ]
+  },
+  "/assets/guide_photos/talk_one.jpg": {
+    "width": 1080,
+    "height": 1350,
+    "widths": [
+      640,
+      1080
+    ]
+  },
+  "/assets/mock_videos/reel_explainer_poster.jpg": {
+    "width": 352,
+    "height": 624,
+    "widths": [
+      352
+    ]
+  },
+  "/assets/flow-logo-black.png": {
+    "width": 830,
+    "height": 346,
+    "widths": [
+      280,
+      480
+    ]
+  },
+  "/assets/flow-logo-white.png": {
+    "width": 830,
+    "height": 346,
+    "widths": [
+      280,
+      480
+    ]
+  }
+}

@@ -1,3 +1,5 @@
+import { ResponsiveImage } from '@/components/media/ResponsiveImage'
+
 export const LOGO_BLACK = '/assets/flow-logo-black.png'
 export const LOGO_WHITE = '/assets/flow-logo-white.png'
 
@@ -5,7 +7,6 @@ export function Logo({
   theme = 'dark',
   className = '',
   loading,
-  decoding,
 }: {
   theme?: 'dark' | 'light'
   className?: string
@@ -14,12 +15,12 @@ export function Logo({
 }) {
   const src = theme === 'light' ? LOGO_WHITE : LOGO_BLACK
   return (
-    <img
+    <ResponsiveImage
       className={className ? `flow-logo ${className}` : 'flow-logo'}
       src={src}
       alt="Flow Productions"
-      loading={loading}
-      decoding={decoding}
+      sizes="180px"
+      priority={loading === 'eager'}
     />
   )
 }

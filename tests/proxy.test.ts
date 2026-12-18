@@ -75,6 +75,15 @@ test('an expired session can clear its cookie without a valid session', async ()
   expect(response.headers.get('location')).toBeNull()
 })
 
+test('discovery files stay public and are not redirected to the login page', async () => {
+  for (const pathname of ['/robots.txt', '/llms.txt', '/sitemap.xml', '/.well-known/ard.json', '/.well-known/ai-catalog.json', '/captions/preview.pt.vtt']) {
+    const response = await proxy(new NextRequest(`http://localhost${pathname}`))
+    expect(response.status).not.toBe(307)
+    expect(response.status).not.toBe(401)
+    expect(response.headers.get('location')).toBeNull()
+  }
+})
+
 test('privacy and terms pages are publicly accessible without a session', async () => {
   const forwarded = vi.spyOn(NextResponse, 'next')
 

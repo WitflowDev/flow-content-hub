@@ -362,7 +362,7 @@ function CollectionLead({
     case 'showroom':
       return (
         <section className="showroom-hero">
-          {bannerSrc ? <img src={bannerSrc} alt="" /> : null}
+          {bannerSrc ? <img src={bannerSrc} alt="" width={1600} height={670} /> : null}
           <div className="showroom-hero-fade" />
           <div className="showroom-hero-copy">
             <p>

@@ -26,6 +26,11 @@ export async function proxy(request: NextRequest) {
     path === '/reset-password' ||
     path === '/privacy' ||
     path === '/terms' ||
+    path === '/robots.txt' ||
+    path === '/llms.txt' ||
+    path === '/sitemap.xml' ||
+    path.startsWith('/.well-known/') ||
+    path.startsWith('/captions/') ||
     path === '/api/auth/session' ||
     path === '/api/auth/expired' ||
     path.startsWith('/share/') ||
@@ -98,6 +103,6 @@ function redirectTo(request: NextRequest, pathname: string) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|assets/|downloads/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|zip|ico)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|assets/|downloads/|captions/|\\.well-known/|robots\\.txt|llms\\.txt|sitemap\\.xml|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|zip|ico|vtt|mp4|webm|woff2)$).*)',
   ],
 }

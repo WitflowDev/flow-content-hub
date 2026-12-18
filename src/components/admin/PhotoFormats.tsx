@@ -155,7 +155,7 @@ function PhotoSlide({
   return (
     <article className="photo-slide">
       <header className="photo-slide-head">
-        <img src={photo.url} alt="" />
+        <img src={photo.url} alt="" width={96} height={96} />
         <div>
           <b>
             Photo {index + 1} of {total}

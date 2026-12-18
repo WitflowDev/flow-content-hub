@@ -1,12 +1,19 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { ContentDayBooking } from '@/components/content-day/ContentDayBooking'
+import { ResponsiveImage } from '@/components/media/ResponsiveImage'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 import { HubPreview } from '@/components/screens/HubPreview'
-import { LOGO_BLACK, Logo } from '@/components/shell/Logo'
+import { Logo } from '@/components/shell/Logo'
 import { contentDayPlans as plans, type ContentDayPlanId as PlanId } from '@/lib/content-day'
 import { useDialog } from '@/lib/use-dialog'
+
+const ContentDayBooking = dynamic(
+  () => import('@/components/content-day/ContentDayBooking').then((mod) => mod.ContentDayBooking),
+  { loading: () => <div className="booking-grid" aria-hidden="true" /> },
+)
 
 type ShotId = 'library' | 'collections' | 'guides'
 
@@ -107,7 +114,7 @@ function DeferredHubPreview() {
       onPointerEnter={() => setInteractive(true)}
       onFocus={() => setInteractive(true)}
     >
-      <HubPreview staticPreview />
+      <HubPreview staticPreview priority />
       <button type="button" className="btn btn-primary hub-preview-launch" onClick={() => setInteractive(true)}>
         Explore interactive preview
       </button>
@@ -147,13 +154,17 @@ function LazyReelVideo() {
     <video
       ref={videoRef}
       src={activated ? '/assets/mock_videos/reel_explainer.mp4' : undefined}
-      poster="/assets/mock_videos/reel_explainer_poster.jpg"
+      poster="/assets/mock_videos/reel_explainer_poster-352.webp"
       preload={activated ? 'metadata' : 'none'}
       autoPlay={activated}
       muted
       loop
       playsInline
-    />
+      width={352}
+      height={624}
+    >
+      <VideoCaptions src="/captions/reel-explainer.pt.vtt" />
+    </video>
   )
 }
 
@@ -225,7 +236,7 @@ export function LandingScreen() {
       <header className="site-header" id="topo">
         <div className="container header-inner">
           <a className="brand" href="#topo" aria-label="Flow Productions home">
-            <img src={LOGO_BLACK} alt="Flow Productions" />
+            <Logo loading="eager" />
           </a>
           <nav className={menuOpen ? 'header-nav open' : 'header-nav'} aria-label="Main">
             <a href="#plataforma" onClick={closeMenu}>
@@ -329,11 +340,10 @@ export function LandingScreen() {
               </figcaption>
             </figure>
             <figure className="day-image day-image-secondary">
-              <img
+              <ResponsiveImage
                 src="/assets/guide_photos/recording_one.jpg"
                 alt="Filming at an event with a stabilised camera"
-                loading="lazy"
-                decoding="async"
+                sizes="(max-width: 900px) 80vw, 520px"
               />
               <figcaption>PHOTOGRAPHY</figcaption>
             </figure>

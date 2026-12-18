@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from 'react'
 import { Icon, type IconName } from '@/components/icons'
+import { ResponsiveImage } from '@/components/media/ResponsiveImage'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 import { Logo } from '@/components/shell/Logo'
 import { guides } from '@/data/guides'
 
@@ -204,10 +206,12 @@ export function HubPreview({
   initialView = 'home',
   initialOpenId = '',
   staticPreview = false,
+  priority = false,
 }: {
   initialView?: HubView
   initialOpenId?: string
   staticPreview?: boolean
+  priority?: boolean
 }) {
   const [view, setView] = useState<HubView>(initialView)
   const [query, setQuery] = useState('')
@@ -370,6 +374,7 @@ export function HubPreview({
               onOpenCollection={openCollection}
               onGuide={setGuideId}
               onGo={go}
+              priority={priority}
             />
           )}
         </div>
@@ -396,6 +401,7 @@ function HubPage({
   onOpenCollection,
   onGuide,
   onGo,
+  priority = false,
 }: {
   view: HubView
   query: string
@@ -414,6 +420,7 @@ function HubPage({
   onOpenCollection: (name: string) => void
   onGuide: (id: string) => void
   onGo: (view: HubView) => void
+  priority?: boolean
 }) {
   switch (view) {
     case 'home':
@@ -435,14 +442,14 @@ function HubPage({
               View all
             </button>
           </div>
-          <ItemBoard items={ITEMS.slice(0, 4)} board="grid" onOpen={onOpen} />
+          <ItemBoard items={ITEMS.slice(0, 4)} board="grid" onOpen={onOpen} priority={priority} />
           {collections[0] ? (
             <button type="button" className="hub-feature" onClick={() => onOpenCollection(collections[0].name)}>
               <span className="hub-stack">
                 {ITEMS.filter((item) => item.collection === collections[0].name)
                   .slice(0, 3)
                   .map((item) => (
-                    <img key={item.id} src={item.src} alt="" width={54} height={42} loading="lazy" decoding="async" />
+                    <ResponsiveImage key={item.id} src={item.src} alt="" width={54} height={42} sizes="54px" />
                   ))}
               </span>
               <span>
@@ -506,7 +513,7 @@ function HubPage({
               <button key={item.name} type="button" className="hub-collection" onClick={() => onOpenCollection(item.name)}>
                 <span className={`hub-mosaic mosaic-${item.covers.length}`}>
                   {item.covers.map((src) => (
-                    <img key={src} src={src} alt="" loading="lazy" decoding="async" />
+                    <ResponsiveImage key={src} src={src} alt="" sizes="(max-width: 900px) 40vw, 240px" />
                   ))}
                   <b>{item.count}</b>
                 </span>
@@ -527,7 +534,7 @@ function HubPage({
             {SHOWN_GUIDES.map((item) => (
               <button key={item.id} type="button" className="hub-guide" onClick={() => onGuide(item.id)}>
                 <span>
-                  <img src={item.poster} alt="" loading="lazy" decoding="async" />
+                  <ResponsiveImage src={item.poster} alt="" width={960} height={540} sizes="(max-width: 900px) 80vw, 280px" />
                   <em>
                     <Icon name="play" />
                     {item.duration}
@@ -573,16 +580,32 @@ function HubPage({
   }
 }
 
-function ItemBoard({ items, board, onOpen }: { items: PreviewItem[]; board: Board; onOpen: (id: string) => void }) {
+function ItemBoard({
+  items,
+  board,
+  onOpen,
+  priority = false,
+}: {
+  items: PreviewItem[]
+  board: Board
+  onOpen: (id: string) => void
+  priority?: boolean
+}) {
   if (items.length === 0) return <p className="hub-empty">Nothing matches that search.</p>
   switch (board) {
     case 'grid':
       return (
         <div className="hub-grid">
-          {items.map((item) => (
+          {items.map((item, index) => (
             <button key={item.id} type="button" className="hub-card" onClick={() => onOpen(item.id)}>
               <span className="hub-thumb">
-                <img src={item.src} alt={item.title} loading="lazy" decoding="async" style={{ objectPosition: item.position }} />
+                <ResponsiveImage
+                  src={item.src}
+                  alt={item.title}
+                  sizes="(max-width: 900px) 46vw, 320px"
+                  priority={priority && index === 0}
+                  style={{ objectPosition: item.position }}
+                />
                 {item.duration ? (
                   <em>
                     <Icon name="play" />
@@ -605,7 +628,7 @@ function ItemBoard({ items, board, onOpen }: { items: PreviewItem[]; board: Boar
         <div className="hub-list">
           {items.map((item) => (
             <button key={item.id} type="button" className="hub-row" onClick={() => onOpen(item.id)}>
-              <img src={item.src} alt="" width={64} height={42} loading="lazy" decoding="async" style={{ objectPosition: item.position }} />
+              <ResponsiveImage src={item.src} alt="" width={64} height={42} sizes="64px" style={{ objectPosition: item.position }} />
               <span>
                 <b>{item.title}</b>
                 <small>
@@ -653,13 +676,15 @@ function AssetPreview({
           style={ratio ? { ['--frame-ratio' as string]: String(ratio) } : undefined}
         >
           {item.video && !still ? (
-            <video controls playsInline preload="metadata" poster={item.src} src={item.video} aria-label={item.title} />
+            <video controls playsInline preload="metadata" poster={item.src} src={item.video} aria-label={item.title} width={1080} height={1350}>
+              <VideoCaptions src="/captions/reel-explainer.pt.vtt" />
+            </video>
           ) : (
-            <img
+            <ResponsiveImage
               src={item.src}
               alt={item.title}
-              loading={still ? 'lazy' : undefined}
-              decoding={still ? 'async' : undefined}
+              sizes="(max-width: 900px) 90vw, 640px"
+              priority={!still}
               style={{ objectPosition: item.position }}
             />
           )}
@@ -744,7 +769,7 @@ function GuidePreview({
       <button type="button" className="hub-back" onClick={onBack}>
         ← Back to guides
       </button>
-      <img src={poster} alt="" loading="lazy" decoding="async" />
+      <ResponsiveImage src={poster} alt="" width={960} height={540} sizes="(max-width: 900px) 90vw, 640px" />
       <h2>{title}</h2>
       <p className="hub-lead">{text}</p>
       <ol>

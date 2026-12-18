@@ -166,6 +166,8 @@ export function AdminCollectionBoard({ collection, onBack }: { collection: Admin
                   <img
                     src={`/api/admin/files/${post.id}/thumbnail?folder=${collection.clientFolderId}`}
                     alt=""
+                    width={162}
+                    height={100}
                     loading="lazy"
                     decoding="async"
                   />
@@ -481,7 +483,7 @@ function CollectionEditor({
                   aria-pressed={coverId === item.id}
                   onClick={() => setCoverId((current) => (current === item.id ? '' : item.id))}
                 >
-                  <img src={`/api/admin/files/${item.id}/thumbnail?folder=${collection.clientFolderId}`} alt="" />
+                  <img src={`/api/admin/files/${item.id}/thumbnail?folder=${collection.clientFolderId}`} alt="" width={162} height={100} loading="lazy" decoding="async" />
                   <span>{item.title}</span>
                 </button>
               ))}

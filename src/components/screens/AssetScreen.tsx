@@ -7,6 +7,7 @@ import { Icon } from '@/components/icons'
 import { CENTER_CROP, exportFormat, renderCrop, type CropFrame } from '@/data/exports'
 import { TutorialImage } from '@/components/guides/TutorialImage'
 import { FavoriteButton } from '@/components/media/FavoriteButton'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 import { MediaCard } from '@/components/media/MediaCard'
 import { submitServiceRequest } from '@/lib/admin/actions'
 import { downloadBlob, downloadNamedFile, downloadPressKit } from '@/lib/downloadDriveFiles'
@@ -321,13 +322,19 @@ export function AssetScreen() {
                 poster={item.src}
                 src={streamPath(item.src, driveFileId)}
                 aria-label={item.title}
+                width={1280}
+                height={720}
                 onError={() => setVideoFailed(true)}
-              />
+              >
+                <VideoCaptions />
+              </video>
             )
           ) : (
             <img
               src={shownSrc}
               alt={item.title}
+              width={1280}
+              height={800}
               style={shaped || variantSrc || cropUrl ? undefined : { objectPosition: item.position }}
               onLoad={(event) => {
                 const image = event.currentTarget

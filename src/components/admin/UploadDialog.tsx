@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 import type { FormEvent } from 'react'
 import { blankPhoto, PhotoRail, readCustomSize, type PhotoDraft, type ReadyCustomSize } from '@/components/admin/PhotoFormats'
 import { Icon } from '@/components/icons'
@@ -42,7 +43,13 @@ function CoverChoices({
             aria-pressed={index === current}
             onClick={() => onSelect(index)}
           >
-            {item.video ? <video src={item.url} muted /> : <img src={item.url} alt="" />}
+            {item.video ? (
+              <video src={item.url} muted playsInline width={160} height={100}>
+                <VideoCaptions />
+              </video>
+            ) : (
+              <img src={item.url} alt="" width={160} height={100} />
+            )}
             <span>{item.label}</span>
           </button>
         ))}

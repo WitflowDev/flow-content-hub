@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { ResponsiveImage } from '@/components/media/ResponsiveImage'
 import { LOGO_BLACK } from '@/components/shell/Logo'
 
 type LegalPageProps = {
@@ -20,7 +21,7 @@ export function LegalPage({ eyebrow, title, lead, updatedAt, current, children }
       <header className="site-header">
         <div className="container header-inner">
           <Link className="brand" href="/" aria-label="Flow Productions home">
-            <img src={LOGO_BLACK} alt="Flow Productions" />
+            <ResponsiveImage src={LOGO_BLACK} alt="Flow Productions" sizes="125px" priority />
           </Link>
           <div className="legal-header-actions">
             <Link href="/" className="btn btn-outline">

@@ -105,7 +105,7 @@ export function CollectionMapsEditor({
                     disabled={disabled}
                     onClick={() => toggle(map.id, post.id)}
                   >
-                    <img src={`/api/admin/files/${post.id}/thumbnail?folder=${encodeURIComponent(clientFolderId)}`} alt="" />
+                    <img src={`/api/admin/files/${post.id}/thumbnail?folder=${encodeURIComponent(clientFolderId)}`} alt="" width={162} height={100} loading="lazy" decoding="async" />
                     {place >= 0 ? <b>{place + 1}</b> : null}
                   </button>
                 )

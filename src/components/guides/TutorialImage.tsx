@@ -29,6 +29,8 @@ export function TutorialImage({
         decoding="async"
         src={showGif ? gif : poster}
         alt={alt}
+        width={960}
+        height={540}
       />
     </picture>
   )

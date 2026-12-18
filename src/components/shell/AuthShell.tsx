@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react'
 import Link from 'next/link'
+import { ResponsiveImage } from '@/components/media/ResponsiveImage'
 import { LOGO_BLACK } from '@/components/shell/Logo'
 
 export function AuthShell({ children }: { children: ReactNode }) {
@@ -10,7 +11,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
       <header className="site-header">
         <div className="container header-inner">
           <Link className="brand" href="/" aria-label="Flow Productions home">
-            <img src={LOGO_BLACK} alt="Flow Productions" />
+            <ResponsiveImage src={LOGO_BLACK} alt="Flow Productions" sizes="125px" priority />
           </Link>
         </div>
       </header>

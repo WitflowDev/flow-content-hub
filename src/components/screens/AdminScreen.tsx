@@ -403,6 +403,8 @@ export function AdminScreen({
                   <img
                     src={`/api/admin/files/${collection.coverFileId}/thumbnail?folder=${collection.clientFolderId}`}
                     alt=""
+                    width={162}
+                    height={100}
                     loading="lazy"
                     decoding="async"
                   />
