@@ -413,6 +413,8 @@ export function AdminUsers({
                     (editor.mode === 'edit' ? `/api/brand/logo?user=${encodeURIComponent(editor.id)}&v=${encodeURIComponent(existingLogo)}` : '')
                   }
                   alt=""
+                  width={120}
+                  height={50}
                 />
               </span>
             ) : null}
@@ -500,6 +502,8 @@ export function AdminUsers({
                       : '')
                   }
                   alt=""
+                  width={420}
+                  height={236}
                 />
               ) : null}
               <input

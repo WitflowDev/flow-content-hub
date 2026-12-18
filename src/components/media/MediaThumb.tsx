@@ -39,6 +39,8 @@ export function MediaThumb({ item, eager = false }: { item: MediaItem; eager?: b
     <img
       src={withRetry(item.src, attempt)}
       alt={item.title}
+      width={162}
+      height={100}
       loading={eager ? 'eager' : 'lazy'}
       fetchPriority={eager ? 'high' : undefined}
       decoding="async"

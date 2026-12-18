@@ -32,6 +32,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-scroll-behavior="smooth" className={poppins.variable}>
+      <head>
+        <link rel="ard" href="/.well-known/ard.json" />
+      </head>
       <body>
         <AppStateProvider>{children}</AppStateProvider>
       </body>

@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
+import { VideoCaptions } from '@/components/media/VideoCaptions'
 import { loadAdminAsset } from '@/lib/admin/asset'
 
 type PageProps = {
@@ -39,9 +40,11 @@ export default async function AdminAssetPage({ params, searchParams }: PageProps
         {result.asset.collection ? ` · ${result.asset.collection}` : ''}
       </p>
       {video ? (
-        <video controls playsInline preload="metadata" src={media} aria-label={result.asset.title} />
+        <video controls playsInline preload="metadata" src={media} aria-label={result.asset.title} width={1280} height={720}>
+          <VideoCaptions />
+        </video>
       ) : (
-        <img src={media} alt="" />
+        <img src={media} alt="" width={1280} height={800} />
       )}
     </div>
   )

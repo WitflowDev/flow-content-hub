@@ -54,7 +54,7 @@
 }
 .theme-showroom .global-search:focus-within {max-width:520px}
 .theme-showroom .global-search input {color:#fff;font-size:13px;font-weight:300;letter-spacing:.14em}
-.theme-showroom .global-search input::placeholder {color:rgba(255,255,255,.35)}
+.theme-showroom .global-search input::placeholder {color:rgba(255,255,255,.82)}
 .theme-showroom .icon-btn,
 .theme-showroom .avatar-btn,
 .theme-showroom .mobile-menu,
@@ -64,7 +64,7 @@
 .theme-showroom .avatar-btn:hover {background:rgba(255,255,255,.08)}
 .theme-showroom .avatar {background:#1a1a1a;color:#fff}
 .theme-showroom .badge-dot {border-color:#000}
-.theme-showroom .eyebrow {color:rgba(255,255,255,.55)}
+.theme-showroom .eyebrow {color:rgba(255,255,255,.82)}
 .theme-showroom h1,
 .theme-showroom h2,
 .theme-showroom h3 {font-weight:500}
@@ -318,7 +318,7 @@
   font-weight:400;
   letter-spacing:.4em;
   text-transform:uppercase;
-  color:rgba(255,255,255,.6);
+  color:rgba(255,255,255,.88);
   overflow-wrap:break-word;
 }
 .theme-showroom .showroom-hero-copy p.showroom-hero-note {
@@ -328,7 +328,7 @@
   font-weight:300;
   letter-spacing:.02em;
   text-transform:none;
-  color:rgba(255,255,255,.72);
+  color:rgba(255,255,255,.88);
 }
 .theme-showroom .showroom-hero .collection-actions {justify-content:center;margin-top:22px}
 .theme-showroom .showroom-hero-tags {justify-content:center;margin-top:16px}

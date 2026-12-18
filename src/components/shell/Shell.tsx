@@ -1,10 +1,8 @@
 'use client'
 
 import { useEffect, type ReactNode } from 'react'
+import dynamic from 'next/dynamic'
 import { JetBrains_Mono, Montserrat, Public_Sans, Source_Serif_4 } from 'next/font/google'
-import { GuideModal } from '@/components/guides/GuideModal'
-import { NotificationPopover } from '@/components/feedback/NotificationPopover'
-import { TalkDrawer } from '@/components/feedback/TalkDrawer'
 import { Sidebar } from '@/components/shell/Sidebar'
 import { Topbar } from '@/components/shell/Topbar'
 import { useApp } from '@/state/AppState'
@@ -18,6 +16,10 @@ import './showroom.css'
 import './minimalist.css'
 import './high-tech.css'
 import './institutional.css'
+
+const GuideModal = dynamic(() => import('@/components/guides/GuideModal').then((mod) => mod.GuideModal))
+const NotificationPopover = dynamic(() => import('@/components/feedback/NotificationPopover').then((mod) => mod.NotificationPopover))
+const TalkDrawer = dynamic(() => import('@/components/feedback/TalkDrawer').then((mod) => mod.TalkDrawer))
 
 const showroomFont = Montserrat({
   subsets: ['latin'],

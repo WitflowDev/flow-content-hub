@@ -9,7 +9,7 @@ export function ClientMark() {
 
   return (
     <span className="client-mark client-mark-rail">
-      <img src={`/api/brand/logo?v=${encodeURIComponent(profile.logoFileId)}`} alt={`${label} logo`} />
+      <img src={`/api/brand/logo?v=${encodeURIComponent(profile.logoFileId)}`} alt={`${label} logo`} width={120} height={50} />
     </span>
   )
 }

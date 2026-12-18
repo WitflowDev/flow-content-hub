@@ -25,8 +25,11 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  "frame-ancestors 'none'",
+  "frame-ancestors 'self'",
+  'upgrade-insecure-requests',
 ].join('; ')
+
+const trustedTypesReportOnly = "require-trusted-types-for 'script'"
 
 const nextConfig: NextConfig = {
   agentRules: false,
@@ -37,13 +40,26 @@ const nextConfig: NextConfig = {
       {
         source: '/assets/:path*',
         headers: [
-          { key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=2592000' },
+          { key: 'Cache-Control', value: 'public, max-age=2592000, stale-while-revalidate=86400' },
         ],
+      },
+      {
+        source: '/captions/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=2592000, stale-while-revalidate=86400' },
+        ],
+      },
+      {
+        source: '/',
+        headers: [{ key: 'Link', value: '</.well-known/ard.json>; rel="ard"' }],
       },
       {
         source: '/:path*',
         headers: [
           { key: 'Content-Security-Policy', value: contentSecurityPolicy },
+          { key: 'Content-Security-Policy-Report-Only', value: trustedTypesReportOnly },
+          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },

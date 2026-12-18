@@ -1,6 +1,7 @@
 'use client'
 
 import { Icon } from '@/components/icons'
+import { ResponsiveImage } from '@/components/media/ResponsiveImage'
 import { useApp } from '@/state/AppState'
 
 export function FlowTip({
@@ -35,13 +36,13 @@ export function FlowTip({
       </div>
       <div className="tip-visual">
         <div className="mini-card">
-          <img src="/assets/guide_photos/drone_recording.jpg" alt="" />
+          <ResponsiveImage src="/assets/guide_photos/drone_recording.jpg" alt="" sizes="120px" />
         </div>
         <div className="mini-card">
-          <img src="/assets/guide_photos/recording_one.jpg" alt="" />
+          <ResponsiveImage src="/assets/guide_photos/recording_one.jpg" alt="" sizes="120px" />
         </div>
         <div className="mini-card">
-          <img src="/assets/guide_photos/recording_two.jpg" alt="" />
+          <ResponsiveImage src="/assets/guide_photos/recording_two.jpg" alt="" sizes="120px" />
         </div>
       </div>
     </section>
