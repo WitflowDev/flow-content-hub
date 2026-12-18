@@ -115,11 +115,13 @@ export function AdminCollectionBoard({ collection, onBack }: { collection: Admin
           </p>
           {detail?.description ? <p className="admin-board-description">{detail.description}</p> : null}
         </div>
-        <div className="admin-board-actions">
-          <button type="button" className="btn ghost" onClick={() => setEditor({ kind: 'collection' })} disabled={!detail}>
-            Edit collection
-          </button>
-        </div>
+        {collection.id === collection.clientFolderId ? null : (
+          <div className="admin-board-actions">
+            <button type="button" className="btn ghost" onClick={() => setEditor({ kind: 'collection' })} disabled={!detail}>
+              Edit collection
+            </button>
+          </div>
+        )}
       </div>
       {detail && detail.maps.length > 0 ? (
         <div className="ig-board admin-carousels">

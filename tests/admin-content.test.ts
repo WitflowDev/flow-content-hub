@@ -1,9 +1,9 @@
 import { beforeEach, expect, test, vi } from 'vitest'
-import { deleteAdminCollection, updateAdminCollection, updateAdminPost } from '@/lib/admin/content'
+import { deleteAdminCollection, deleteAdminPosts, updateAdminCollection, updateAdminPost } from '@/lib/admin/content'
 import { requireAdmin } from '@/lib/auth/admin'
-import { listContainedMedia, readDirectChildFolder, readFolderName } from '@/lib/drive/client'
+import { listClientFolder, listContainedMedia, readDirectChildFolder, readFolderName } from '@/lib/drive/client'
 import { renameOwnedItem, trashOwnedItem } from '@/lib/drive/owner'
-import { deleteCollectionState, writeCollectionCover, writeCollectionMaps, writeCollectionState } from '@/lib/drive/publish'
+import { deleteCollectionState, dropRemovedFiles, writeCollectionCover, writeCollectionMaps, writeCollectionState } from '@/lib/drive/publish'
 import { readUserProfile } from '@/lib/firebase/profile'
 
 vi.mock('server-only', () => ({}))
@@ -18,6 +18,7 @@ vi.mock('@/lib/firebase/profile', () => ({
 }))
 vi.mock('@/lib/drive/client', () => ({
   isDriveFileId: (value: string) => /^[A-Za-z0-9_-]{10,128}$/.test(value),
+  listClientFolder: vi.fn(),
   listContainedMedia: vi.fn(),
   readDirectChildFolder: vi.fn(),
   readFolderName: vi.fn(),
@@ -132,6 +133,33 @@ test('deleteAdminCollection removes the folder and its saved state', async () =>
   expect(trashOwnedItem).toHaveBeenCalledWith(FILE)
   expect(trashOwnedItem).toHaveBeenCalledWith(FOLDER)
   expect(deleteCollectionState).toHaveBeenCalledWith(FOLDER)
+})
+
+test('deleteAdminCollection keeps the client folder when the library is opened', async () => {
+  vi.mocked(listClientFolder).mockResolvedValue({ files: [], collections: [] })
+  const result = await deleteAdminCollection({ accountId: ACCOUNT, folderId: 'clientfolder123' })
+  expect(result).toEqual({ ok: false, message: 'Delete the files inside the library. The library itself stays.' })
+  expect(trashOwnedItem).not.toHaveBeenCalled()
+})
+
+test('deleteAdminPosts removes loose library files and leaves collection files', async () => {
+  vi.mocked(listClientFolder).mockResolvedValue({
+    files: [
+      { id: FILE, name: 'shore.jpg', mimeType: 'image/jpeg', collectionId: null, collectionName: null },
+      { id: 'nestedfile123456', name: 'nested.jpg', mimeType: 'image/jpeg', collectionId: FOLDER, collectionName: 'Launch' },
+    ],
+    collections: [],
+  })
+  const result = await deleteAdminPosts({
+    accountId: ACCOUNT,
+    folderId: 'clientfolder123',
+    fileIds: [FILE, 'nestedfile123456'],
+  })
+  expect(result).toEqual({ ok: true })
+  expect(trashOwnedItem).toHaveBeenCalledWith(FILE)
+  expect(trashOwnedItem).not.toHaveBeenCalledWith('clientfolder123')
+  expect(trashOwnedItem).not.toHaveBeenCalledWith('nestedfile123456')
+  expect(dropRemovedFiles).toHaveBeenCalledWith('clientfolder123', [FILE])
 })
 
 test('updateAdminPost rejects an empty title before writing', async () => {

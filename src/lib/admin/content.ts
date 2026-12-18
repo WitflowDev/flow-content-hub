@@ -260,6 +260,7 @@ export async function updateAdminCollection(input: {
   if (!name) return { ok: false, message: 'Enter a collection name.' }
   const located = await locateCollection(input.accountId, input.folderId)
   if (!located.ok) return located
+  if (isClientLibrary(located)) return { ok: false, message: 'The client library keeps its name. Delete the files inside it.' }
   const visibleIds = new Set(located.files.filter((file) => !formatVariantId(file.name)).map((file) => file.id))
   const coverFileId = input.coverFileId.trim()
   if (coverFileId && !visibleIds.has(coverFileId)) {
@@ -368,6 +369,7 @@ export async function deleteAdminCollection(input: { accountId: string; folderId
   if (!admin) return { ok: false, message: 'Only an admin can delete a collection.' }
   const located = await locateCollection(input.accountId, input.folderId)
   if (!located.ok) return located
+  if (isClientLibrary(located)) return { ok: false, message: 'Delete the files inside the library. The library itself stays.' }
   try {
     await trashCollectionFiles(located.files)
     await trashOwnedItem(located.folder.id)
@@ -418,6 +420,21 @@ async function locateCollection(
   } catch {
     return { ok: false, message: 'This account has no Drive folder.' }
   }
+  if (folderId === clientFolderId) {
+    try {
+      const listed = await listClientFolder(clientFolderId)
+      return {
+        ok: true,
+        clientFolderId,
+        folder: { id: clientFolderId, name: 'Library' },
+        files: listed.files
+          .filter((file) => !file.collectionId)
+          .map((file) => ({ id: file.id, name: file.name, mimeType: file.mimeType })),
+      }
+    } catch (error) {
+      return { ok: false, message: publicMessage(error, 'The collection could not be opened.') }
+    }
+  }
   const folder = await readDirectChildFolder(clientFolderId, folderId)
   if (!folder) return { ok: false, message: 'That collection is not in this client folder.' }
   try {
@@ -431,6 +448,10 @@ async function locateCollection(
   } catch (error) {
     return { ok: false, message: publicMessage(error, 'The collection could not be opened.') }
   }
+}
+
+function isClientLibrary(located: LocatedCollection): boolean {
+  return located.folder.id === located.clientFolderId
 }
 
 function nextFileName(title: string, currentName: string): string | null {
